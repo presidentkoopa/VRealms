@@ -39,7 +39,7 @@ Use and examine ranges are the original's (docs/REMAROTH_MEASURED.md 13). They a
 - the "too far" band: z < 968;
 - examine: z < 2467.
 
-At the VR scale of 107.4 units per metre (HANDOFF_LANE_GAMELAYER_2026-11-13_HANDS.md; not yet judged in the
+At the VR scale of 107.4 units per metre (docs/handoffs/HANDOFF_LANE_GAMELAYER_2026-11-13_HANDS.md; not yet judged in the
 headset), use reaches 2.5 m and examine reaches 23 m.
 
 **A touch is always inside the use range** [R]: a hand-held item reaches about 0.8 m. So "touch the item to the

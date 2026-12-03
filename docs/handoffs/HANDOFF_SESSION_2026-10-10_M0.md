@@ -95,7 +95,7 @@ If anyone replaces that callback with a plain trace, 65 is what goes dark.
 ### Step 4 — the per-map report ✅ (`b9115b02ae`)
 
 **The old diagnosis was wrong and is corrected in
-`HANDOFF_SESSION_2026-10-10.md` §8.** Nothing loads the map twice.
+`docs/handoffs/HANDOFF_SESSION_2026-10-10.md` §8.** Nothing loads the map twice.
 
 `P_IsRothMap` opened the report. `P_OpenMapData` calls it for the real load
 **and** for every `P_CheckMapData` existence probe — menus validating episodes,
@@ -164,7 +164,7 @@ roth_pick 1 ; roth_useray_debug 1 ; roth_trigger_debug 1
 - [ ] the beam you see and the thing that reacts are the same thing
 - [ ] note any trigger that worked before and now refuses — **expect up to 74**
 
-If the beam and the pick disagree, do `HANDOFF_SESSION_2026-10-09.md` §4 step 3
+If the beam and the pick disagree, do `docs/handoffs/HANDOFF_SESSION_2026-10-09.md` §4 step 3
 (one hand ray per tic). Once the pick is trusted, step 5 deletes the three old
 half-measures.
 

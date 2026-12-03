@@ -1,6 +1,6 @@
 # Lane handoff: GAME LAYER, 2026-11-11
 
-Branch `lane/gamelayer-dbase100`. Supersedes `HANDOFF_LANE_GAMELAYER_2026-11-10.md` wherever the
+Branch `lane/gamelayer-dbase100`. Supersedes `docs/handoffs/HANDOFF_LANE_GAMELAYER_2026-11-10.md` wherever the
 two disagree; that file's §2 ("not built, on purpose") and §4 (the open questions) are now history.
 
 **Read §1 first. This branch is built on a `workingbuild` that is a month stale.**

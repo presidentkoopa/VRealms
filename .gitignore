@@ -102,3 +102,7 @@ tools/claude_bridge/requests/
 tools/claude_bridge/responses/
 tools/claude_bridge/logs/
 tools/claude_bridge/bridge.ini
+
+# Build outputs of the test tools (built by their build.sh / build_plugin.cmd, never committed)
+/tools/cmdcore_test/out/
+/tools/oraclelog/*.exe

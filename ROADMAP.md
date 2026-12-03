@@ -67,7 +67,7 @@ compiles.
 
 ### M0 — The tree builds again ✅ DONE 2026-10-10
 
-**All four steps verified. See `HANDOFF_SESSION_2026-10-10_M0.md`.** The LTO
+**All four steps verified. See `docs/handoffs/HANDOFF_SESSION_2026-10-10_M0.md`.** The LTO
 diagnosis below was exactly right. `build-dxr` is now configured with
 `FORCE_NO_LTO=ON` and produced the first `build-dxr\RelWithDebInfo\doomxr.exe`
 this tree has ever had; it loads STUDY1 in about 4 seconds. The band count
@@ -99,7 +99,7 @@ The tree **did not link**: `LNK1103` on `roth_runtime.obj`
    (`git checkout -- src/roth/roth_runtime.cpp`). Don't leave it loose.
 3. Confirm by the **exe's timestamp**, not the exit code.
 4. Read the load results in `doomxr-log.txt`. `roth_<MAP>.log` is currently
-   truncated by a second load (`HANDOFF_SESSION_2026-10-10.md` §8). Fixing that
+   truncated by a second load (`docs/handoffs/HANDOFF_SESSION_2026-10-10.md` §8). Fixing that
    truncation is a ten-minute job worth doing here: open the report once per
    *real* load, not per call.
 
@@ -112,7 +112,7 @@ Already built (`84d54c5c33`), never run. **Nothing needs building first — M0 i
 done and the exe is current.** Launch with **`RothHands.cmd`, which is on the
 owner's Desktop, not in the tree**, then
 `roth_pick 1 ; roth_useray_debug 1 ; roth_trigger_debug 1`
-(`HANDOFF_SESSION_2026-10-10.md` §3).
+(`docs/handoffs/HANDOFF_SESSION_2026-10-10.md` §3).
 
 **Headset check:**
 
@@ -123,7 +123,7 @@ owner's Desktop, not in the tree**, then
 - [ ] note any trigger that worked before and now refuses (that is the band gate; **M0 measured it: expect up to 74 in STUDY1**)
 
 Fix what fails. Then, and only if the beam and the pick disagree, do
-`HANDOFF_SESSION_2026-10-09.md` §4 step 3 (one hand ray per tic). Once the pick
+`docs/handoffs/HANDOFF_SESSION_2026-10-09.md` §4 step 3 (one hand ray per tic). Once the pick
 is trusted, do step 5 (delete the three old half-measures).
 
 **Done when:** all five boxes are ticked.
@@ -134,7 +134,7 @@ is trusted, do step 5 (delete the three old half-measures).
    (`ROTH_GAME_PORT.md` §2.1). 16-bit and 16.16 integers, as the original.
    **No engine headers in this folder.**
 2. **The DBASE100 reader.** Read the file from the retail install
-   (`-rothpath` at the retail `DATA`, `HANDOFF_SESSION_2026-10-09.md` §8), in
+   (`-rothpath` at the retail `DATA`, `docs/handoffs/HANDOFF_SESSION_2026-10-09.md` §8), in
    memory only, never cached. Inventory and dialogue tables, **ids 1-based**:
    the table pointer is pre-biased by −4 (`HANDOFF_REMAROTH.md` §14, the first
    item). Spec: `docs/GAME_inventory.md` §2, `docs/GAME_dialogue.md` §2,
@@ -214,7 +214,7 @@ load: both are still true. Die: you go back the way the original sends you.
 
 `ROTH_GAME_PORT.md` §4 steps 3 and 5. The 94 sound-node records, speech from
 DBASE500, and the 164 GDV movies. Do not use Doom sounds as placeholders
-(`HANDOFF_SESSION_2026-10-10.md` §6).
+(`docs/handoffs/HANDOFF_SESSION_2026-10-10.md` §6).
 
 ### Then: play it through
 

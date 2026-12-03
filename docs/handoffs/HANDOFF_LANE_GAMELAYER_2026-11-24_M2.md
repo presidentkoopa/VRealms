@@ -1,7 +1,7 @@
 # Handoff: lane/gamelayer, 2026-11-24 (VR physics milestone 2: things worked by hand)
 
 Read CLAUDE.md first, then `docs/VR_HANDWORKS.md` (this milestone, its porting checklist and its proof), then
-`docs/VR_PHYSICS.md`, `docs/VR_INTERACTION.md`. The previous handoff (`HANDOFF_LANE_GAMELAYER_2026-11-24.md`) still holds
+`docs/VR_PHYSICS.md`, `docs/VR_INTERACTION.md`. The previous handoff (`docs/handoffs/HANDOFF_LANE_GAMELAYER_2026-11-24.md`) still holds
 for milestone 1, the 3D items and the owner's standing wishes (its sections 1, 3, 4).
 
 ## 1. What was built

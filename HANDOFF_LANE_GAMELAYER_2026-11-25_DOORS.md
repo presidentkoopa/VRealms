@@ -2,7 +2,7 @@
 
 Read CLAUDE.md first. This is the hand-worked-things part of the lane; the game-logic port (animation, platforms,
 PORT_GAPS) is `HANDOFF_LANE_GAMELAYER_2026-11-25.md`, written the same day by another session. Both are current.
-Deeper detail: `HANDOFF_LANE_GAMELAYER_2026-11-24_M2.md`, `docs/VR_HANDWORKS.md` (behaviour, the numbered porting
+Deeper detail: `docs/handoffs/HANDOFF_LANE_GAMELAYER_2026-11-24_M2.md`, `docs/VR_HANDWORKS.md` (behaviour, the numbered porting
 checklist, proof), `docs/VR_PHYSICS.md` (M2 section).
 
 Last commit of this work: `ff7f2d3deb` on `lane/gamelayer`, pushed.

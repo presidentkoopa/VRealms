@@ -15,7 +15,7 @@ must not be followed:
 
 The rig that produced these numbers is `tools/oracle` and ran in a Linux
 workspace, not on the Windows machine. The Windows-side equivalent is
-`tools/rothdiff` plus the `oraclelog` mod (`HANDOFF_SESSION_2026-10-02.md` §3).
+`tools/rothdiff` plus the `oraclelog` mod (`docs/handoffs/HANDOFF_SESSION_2026-10-02.md` §3).
 
 ---
 

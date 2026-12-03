@@ -1,6 +1,6 @@
 # Session handoff — 2026-10-03, overnight lane
 
-Picked up from `HANDOFF_SESSION_2026-10-02_evening.md` and ran from about 17:30
+Picked up from `docs/handoffs/HANDOFF_SESSION_2026-10-02_evening.md` and ran from about 17:30
 to 05:45. **17 commits, all pushed** — this lane pushed on the owner's explicit
 instruction, which overrides `LANE_START.md` §6's owner-only rule. Tree clean
 apart from one deliberate uncommitted change, §2.1.

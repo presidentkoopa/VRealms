@@ -17,6 +17,12 @@ Start a session by reading the newest `HANDOFF_*.md` at the repo root (today `HA
 - Never use `git stash`: all worktrees share one stash list.
 - Branch `lane/gamelayer` (the working branch). `main` (owner, 2026-11-24) is moved up to it at each milestone. Do not create other branches unless the owner asks.
 
+## Where things live (tidied 2026-12-03)
+- At the repo root: the newest lane handoffs and `HANDOFF_REMAROTH.md` (the long-running one). Older handoffs and dated status files are in `docs/handoffs/`; when you write a new handoff, move the one it replaces there.
+- `reference/ROTH.C` and `reference/roth-editor` are submodules pinned to the exact commits the port is checked against. A clone leaves them empty (`git submodule update --init <path>` fetches one). On the owner's PC the working copies, with his ROTH.C build, are `E:\DOOMWork\VRealms\tools\ROTH.C` and `E:\DOOMWork\VRealms\tools\roth-editor`; the other upstream tools (roth-mods, beyond-the-ire, roth-shared, roth-launcher) sit beside them. Moving to a newer ROTH.C means updating the submodule pin in the same commit.
+- `docs/unity_era_2026-08/`: design notes from the dropped Unity attempt (inventory, Adam, Rebecca ideas).
+- Build outputs are never committed (`tools/cmdcore_test/out/`, `*.exe`).
+
 ## Never claim what you have not checked
 1. **Look before you assume or build.** List what already exists before deciding: the owner's folders (`E:\DOOMWork`, the Steam install), this repo's docs and tools, the owner's other repos. Hours were lost on 2026-11-12 because `E:\DOOMWork\_oracle`, the original engine already running, went unnoticed.
 2. **"Done", "works" and "fixed" require named evidence:**

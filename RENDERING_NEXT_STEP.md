@@ -1,6 +1,6 @@
 # Rendering: the holes are not lines 87/88 — 2026-10-10
 
-**For the lane working on `RENDERING_STATUS_2026-10-10.md`.** Read this before
+**For the lane working on `docs/handoffs/RENDERING_STATUS_2026-10-10.md`.** Read this before
 changing any wall heights.
 
 Picture: `tools/rothdiff/captures/landing_570_556.png`. It shows the original

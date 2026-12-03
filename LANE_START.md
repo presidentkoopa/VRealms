@@ -36,7 +36,7 @@
 > run the original. It is not the order of work.
 
 > **A LANE RAN OVERNIGHT INTO 2026-10-03. Read
-> `HANDOFF_SESSION_2026-10-03.md` before anything else in this file.** The use
+> `docs/handoffs/HANDOFF_SESSION_2026-10-03.md` before anything else in this file.** The use
 > key opens doors, and all four reachable trigger channels are verified firing
 > — including 23 enter-sector triggers that had been bound to nothing at all.
 >
@@ -49,7 +49,7 @@
 > NEXT STEP" would have introduced a bug. Corrected in place at that section.
 
 > **A SECOND LANE RAN ON 2026-10-02 (evening). Read
-> `HANDOFF_SESSION_2026-10-02_evening.md` before this file.** Most of Step 1 and
+> `docs/handoffs/HANDOFF_SESSION_2026-10-02_evening.md` before this file.** Most of Step 1 and
 > all of Step 2's sprites are done; the VR scale is fixed; the oracle now runs
 > unattended in any map.
 >
@@ -119,7 +119,7 @@ repeats a rule only where two documents disagree and you need to know which wins
 | # | File | Read | It gives you |
 |---|---|---|---|
 | 1 | `HANDOFF_REMAROTH.md` | §0, §1, §2, §10, §11 properly; the rest once | The mission and hard constraints (§0). The two mistakes that cost the most (§1, §2). **The order of work (§10).** How to work with the owner (§11). |
-| 2 | `HANDOFF_SESSION_2026-10-02.md` | all | What the last lane changed, and where it stopped (§3). |
+| 2 | `docs/handoffs/HANDOFF_SESSION_2026-10-02.md` | all | What the last lane changed, and where it stopped (§3). |
 | 3 | `docs/REMAROTH_MEASURED.md` | all | Everything measured against the running original, including two things found today that the handoffs do not know: §1 (pose angles) and §4 (the start-pose lighting difference). |
 | 4 | `ROTH_SURFACES_FIX.md` | §0, §1, §3, §7 | The surface rules, written by the owner's designer. Authoritative except where §2 below says otherwise. |
 
@@ -150,8 +150,8 @@ trust the number.
 |---|---|---|
 | `docs/REMAROTH_MEASURED.md` §9, §10, §11, §12 | the door/use numbers, the per-opcode trigger table, the ROTH.C citations for the facing mask and the three sector variants, the rig and config rules. **Newest, and measured.** | — |
 | `docs/TRIGGERS_the_use_key_problem.md` | §2.1 and §2.4 (the real cause), §3.1, §3.3, §3.7 | **§2.2's "wire a caller for `FireSectorTriggers`"** — would introduce a bug; it is uncalled deliberately. **§2.3's table** — overstates the disagreement; the key-space rows are not one. **§4's original verdict** that §2.3 was "the likely reason" a door would not open. All corrected in place. |
-| `HANDOFF_SESSION_2026-10-02_evening.md` | §1 what is settled, §3 what cost the most (the `vid_fixgamma` and stale-angle traps), §4 the instruments | **§2.1's "THE EXACT NEXT STEP"** — all of it is now done, and its last instruction ("wire a caller for `FireSectorTriggers`") would have introduced a bug. Its "all 12 sector-keyed" is an undercount of 35. And none of its three reasons was why a door would not open. Corrected in place at that section. |
-| `HANDOFF_SESSION_2026-10-02.md` | doors §1, the mesh §2, the capture rules and build notes §3, owner rules §5 | **"The two engines AGREE on a pose"** — true only of pose A. Poses B and C look in opposite directions. `docs/REMAROTH_MEASURED.md` §1. |
+| `docs/handoffs/HANDOFF_SESSION_2026-10-02_evening.md` | §1 what is settled, §3 what cost the most (the `vid_fixgamma` and stale-angle traps), §4 the instruments | **§2.1's "THE EXACT NEXT STEP"** — all of it is now done, and its last instruction ("wire a caller for `FireSectorTriggers`") would have introduced a bug. Its "all 12 sector-keyed" is an undercount of 35. And none of its three reasons was why a door would not open. Corrected in place at that section. |
+| `docs/handoffs/HANDOFF_SESSION_2026-10-02.md` | doors §1, the mesh §2, the capture rules and build notes §3, owner rules §5 | **"The two engines AGREE on a pose"** — true only of pose A. Poses B and C look in opposite directions. `docs/REMAROTH_MEASURED.md` §1. |
 | `HANDOFF_REMAROTH.md` §10, §12, §13, §14 | the plan, doors, meshes, inventory. These are the current sections. | §12's closing "NONE OF THIS HAS BEEN SEEN": it has, see §10 item 3. |
 | `HANDOFF_REMAROTH.md` §3, §5, §7, §9 | what is done, the rules to cite, directional sprites, build and launch traps | — |
 | `HANDOFF_REMAROTH.md` §4 | the **list** of what is outstanding, and the "known discrepancies" at its end | its numbering as an order (§10 is the order), and items 2, 3, 4, 5, 8, which §10 marks done or part-done |
@@ -165,7 +165,7 @@ trust the number.
 | `ROTH_BETTER.md` | deliberate differences from the original, and their status. **Append to it.** | §7 "interpreter not built" |
 | `README.md` | — | "start with ROTH_STATE.md", and `-iwad <any iwad>`: a launch needs `-iwad vrealms.pk3` |
 
-**History only — do not steer by these:** `STATUS_2026-09-28.md`,
+**History only — do not steer by these:** `docs/handoffs/STATUS_2026-09-28.md`,
 `ROTH_NATIVE_HANDOFF.md`, `ROTH_NATIVE_PLAN.md`, `ROTH_CONVERSION_PLAN.md`,
 `ROTH_BRIEF.md`, `ROTH_README.md`, `ROTH_ENGINE_CHANGES.md` (it still says no
 engine changes were made), `roth_pipeline/`, `tools/rothdiff/README.md` (its
@@ -404,7 +404,7 @@ item 7).
 > **One deviation, the owner's, and it is already done:** `ROTH_GAME_PORT.md`
 > §4 puts flat play first and VR second. He pulled the hands forward instead,
 > so he can check the steps himself rather than take a lane's word for it —
-> see `HANDOFF_SESSION_2026-10-09.md` §4 and §5. The rest of the order stands.
+> see `docs/handoffs/HANDOFF_SESSION_2026-10-09.md` §4 and §5. The rest of the order stands.
 >
 > **And do not read §2.2's puppet rule as a ban on hands touching things.**
 > What it protects is game *state* — carried, used, flags, saves. Where a prop

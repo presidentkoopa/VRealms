@@ -1,6 +1,6 @@
 # Session handoff — 2026-10-02, evening lane
 
-**Second lane of 2026-10-02.** `HANDOFF_SESSION_2026-10-02.md` is the morning
+**Second lane of 2026-10-02.** `docs/handoffs/HANDOFF_SESSION_2026-10-02.md` is the morning
 lane's; this one picked up from `LANE_START.md` and ran from about 11:00.
 12 commits, 35 unpushed in total. Tree clean apart from `doomxr-log.txt`.
 

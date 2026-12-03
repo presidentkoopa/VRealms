@@ -156,7 +156,7 @@ go — but see §2 about my judgement tonight.
 
 ## 6. Things that are measured, and should not be undone casually
 
-These cost real time to establish. Each is in `HANDOFF_SESSION_2026-10-10.md`
+These cost real time to establish. Each is in `docs/handoffs/HANDOFF_SESSION_2026-10-10.md`
 with its citation.
 
 - **`TRACE_Continue` in the pick is mandatory, not stylistic.** A Realms wall

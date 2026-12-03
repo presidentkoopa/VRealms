@@ -79,7 +79,7 @@ This is step 6 below, and it is a large step.
 > | 6 the object channel | **DONE** `84d54c5c33` |
 > | 7 port the natives | **DONE** `b7a1e67f0a` — and it was six, not four; §5 is corrected |
 >
-> Read `HANDOFF_SESSION_2026-10-10.md` before acting on the rows below. Two
+> Read `docs/handoffs/HANDOFF_SESSION_2026-10-10.md` before acting on the rows below. Two
 > things there change how you read this section: the wall-band gate now RUNS
 > (so some working triggers may start refusing, which is the rule, not a
 > regression), and the §6 headless counts that would have made that a measured

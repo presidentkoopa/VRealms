@@ -1,6 +1,6 @@
 # HANDOFF: REMAROTH game layer, 2026-11-12
 
-Read this first. It replaces `HANDOFF_LANE_GAMELAYER_2026-11-11.md`. Older handoffs and rendering notes are history; where they disagree with this file or with ROTH.C, they are wrong.
+Read this first. It replaces `docs/handoffs/HANDOFF_LANE_GAMELAYER_2026-11-11.md`. Older handoffs and rendering notes are history; where they disagree with this file or with ROTH.C, they are wrong.
 
 Branch: `lane/gamelayer` on `presidentkoopa/VRealms`. Owner's local copy: `E:\DOOMWork\REMAROTH`. The owner's build is kept at the branch tip through the bridge.
 

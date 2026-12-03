@@ -264,7 +264,7 @@ The depth is the projection's perspective step, not world distance. **Measured**
 > direction mask and no bounding box** (stated in the original's own comment on
 > that branch), and has no base branch at all: it simply walks the chain.
 >
-> Implemented as `roth::ActivateObject`; see `HANDOFF_SESSION_2026-10-10.md`
+> Implemented as `roth::ActivateObject`; see `docs/handoffs/HANDOFF_SESSION_2026-10-10.md`
 > section 5. Nothing above is deleted -- the row's citations are all correct, it
 > is the column heading that misleads.
 

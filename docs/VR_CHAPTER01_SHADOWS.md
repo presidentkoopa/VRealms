@@ -10,7 +10,7 @@ original's clicks (examine, use, attack, the inventory's own clicks) and adds no
 built grab and touch); **B** = a VR presentation or a new gesture layered on top, which waits for the owner's go.
 **Effort** S = days, M = one to two weeks, L = more [R: estimates].
 
-Built and verified on the owner's PC before this file (HANDOFF_LANE_GAMELAYER_2026-11-13_EVENING.md 1, not re-checked
+Built and verified on the owner's PC before this file (docs/handoffs/HANDOFF_LANE_GAMELAYER_2026-11-13_EVENING.md 1, not re-checked
 here): FBX hands with authored poses; trigger = examine, grip = use (pointing at range < 268 planar units, in reach =
 grab); grip on nothing = the original's attack (REMOVED since: physical only, Q6 and section 6b); the held item is the original's right-hand item, shown in the right
 hand, used by touching or grabbing the target with that hand; the inventory is the original's panel and pauses the

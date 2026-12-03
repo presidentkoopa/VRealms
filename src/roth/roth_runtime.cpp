@@ -161,7 +161,7 @@ uint8_t g_progressFlags[FLAG_BITS / 8];
 // ported -- the cache only saves a file seek, the voice is sound (M8). What
 // the original draws in a dialogue window is, for now, printed to the
 // console: enough to see a conversation happen and to stop the hub menus
-// looping on an empty line (HANDOFF_LANE_GAMELAYER_2026-11-11.md section 5).
+// looping on an empty line (docs/handoffs/HANDOFF_LANE_GAMELAYER_2026-11-11.md section 5).
 // Everything else is counted by name, so a missing system is a number in the
 // load report and never a silent success.
 //
@@ -6248,7 +6248,7 @@ void BeginLevel(const Map &map, FLevelLocals *level, Log *log)
 		//------------------------------------------------------------------
 		// WHAT THE WALL-BAND GATE WILL REFUSE, counted before trusting it.
 		//
-		// HANDOFF_SESSION_2026-10-09.md section 6 asked for exactly these two
+		// docs/handoffs/HANDOFF_SESSION_2026-10-09.md section 6 asked for exactly these two
 		// numbers BEFORE the gate was switched on, and the gate went on first
 		// (roth_pick, 84d54c5c33) -- so they are reported here instead, to make
 		// a surprise into a measurement at the next load.

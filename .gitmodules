@@ -1,0 +1,10 @@
+# Reference sources, pinned to the exact commits the port is checked against.
+# Not built or needed by the engine. A normal clone leaves them empty;
+# `git submodule update --init reference/ROTH.C` fetches one when wanted.
+# On the owner's PC the working copies are E:\DOOMWork\VRealms\tools\ROTH.C and \roth-editor.
+[submodule "reference/ROTH.C"]
+	path = reference/ROTH.C
+	url = https://github.com/beyond-the-ire/ROTH.C.git
+[submodule "reference/roth-editor"]
+	path = reference/roth-editor
+	url = https://github.com/slidick/roth-editor.git

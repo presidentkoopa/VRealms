@@ -20,7 +20,7 @@ the root.
 
 ### The order was changed, by the owner
 
-`HANDOFF_SESSION_2026-10-09.md` §4 lists seven steps. **Step 7 was done first**,
+`docs/handoffs/HANDOFF_SESSION_2026-10-09.md` §4 lists seven steps. **Step 7 was done first**,
 on his instruction: get WorldHands in, then find out where the game port stands.
 That was the right call for a reason worth keeping — nothing else in the plan is
 checkable by him without a hand ray to check it with.
@@ -33,7 +33,7 @@ half-measures, and the plan says only *after* 4 is trusted).
 
 ## 2. THE NATIVES WERE SIX, NOT FOUR
 
-Corrected in place at `HANDOFF_SESSION_2026-10-09.md` §5, including `HandPos`,
+Corrected in place at `docs/handoffs/HANDOFF_SESSION_2026-10-09.md` §5, including `HandPos`,
 which that table marked present when it is absent.
 
 **The method matters more than the number**, because "the ones found so far" is
