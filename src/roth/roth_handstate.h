@@ -107,6 +107,10 @@ struct Facts
 	bool toolInHand = false;    // a held object whose grip stays the hand's own (the lit match: its point and grip light
 	                            // a tall wick, roth_candles.h CandlesPointGrip)
 	bool itemCarried = false;   // the selected item is in this hand (the game put it there)
+	// STICKY GRAB (owner in the headset, 2026-12-03: "im always dropping things"): squeeze once to take, and the item
+	// stays in the hand with the grip open; the NEXT squeeze's release lets it go (drop, throw or over the shoulder).
+	// Off: the item is let go the moment the grip opens (the hold-to-hold of before).
+	bool sticky = false;
 };
 
 // The grip-closing edge's claims, asked in order; each may take the thing it claims (side effects). Use() is the
@@ -136,22 +140,25 @@ public:
 	bool itemHeld = false;        // an item squeezed into this hand (L2's own state)
 	bool openGrip = false;        // this tic's holding is for the trigger and the drawing only (6-8): the grip is free
 	bool landing = false;         // the pickup still flies to this hand: held when it lands
+	bool letGoArmed = false;      // sticky: a squeeze began while the item was held; its release lets go
 
 	void Reset() { *this = Hand(); }
 
 	// A pickup the use just made from this hand: the item flies to it, HOLDING from now (the grip is closed).
-	void BeginPickup() { itemHeld = true; landing = true; state = State::Holding; owner = Owner::Item; }
+	void BeginPickup() { itemHeld = true; landing = true; letGoArmed = false; state = State::Holding; owner = Owner::Item; }
 	void Landed() { landing = false; }
 	// The item is gone from the hand by the game (consumed, given away, the selection changed): no hold.
-	void Drop() { itemHeld = false; landing = false; }
+	void Drop() { itemHeld = false; landing = false; letGoArmed = false; }
 
 	Step Tick(const Facts &f, Claims &c)
 	{
 		Step s;
 		openGrip = false;
 		if (!f.valid) { const bool had = itemHeld; Reset(); s.holdEnded = had; return s; }
-		// THE RELEASE OF A HOLD: an item squeezed into the hand is let go
-		if (itemHeld && f.releaseEdge) { itemHeld = false; landing = false; s.holdEnded = true; }
+		// THE RELEASE OF A HOLD: an item squeezed into the hand is let go -- at once, or (sticky) only the release of a
+		// squeeze that began while it was already held, never the release of the squeeze that took it
+		if (itemHeld && f.releaseEdge && (!f.sticky || letGoArmed)) { itemHeld = false; landing = false; letGoArmed = false; s.holdEnded = true; }
+		if (f.sticky && itemHeld && f.gripEdge && !landing) letGoArmed = true;
 		// THE STANDING STATES, in order (see the header)
 		if (Stand(f)) { if (f.gripEdge) s.gripTo = owner; return s; }
 		// A GRIP CLOSING: the claims, in order
@@ -163,7 +170,7 @@ public:
 			if (c.Weapon(supporting))         { Set(supporting ? State::Supporting : State::Acting, Owner::Weapon); s.gripTo = Owner::Weapon; return s; }
 			if (c.Gesture())                  { Set(State::Acting, Owner::Gesture); s.gripTo = Owner::Gesture; return s; }
 			if (c.Use() != 0)                 { Set(State::Acting, Owner::Picker); s.gripTo = Owner::Picker; return s; }
-			if (f.itemCarried)                { itemHeld = true; Set(State::Holding, Owner::Item); s.gripTo = Owner::Item; s.tookHold = true; return s; }
+			if (f.itemCarried)                { itemHeld = true; letGoArmed = false; Set(State::Holding, Owner::Item); s.gripTo = Owner::Item; s.tookHold = true; return s; }
 		}
 		// NOTHING STANDS: the holdings whose grip stays open to the claims, or nobody's
 		openGrip = true;

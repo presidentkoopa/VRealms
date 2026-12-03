@@ -16,7 +16,6 @@
 #include "roth_interface.h"
 #include "roth_inventory.h"
 #include "roth_actors_engine.h"
-#include "roth_grabglue.h"
 #include "roth_dbase100.h"
 
 #include "actor.h"
@@ -310,10 +309,8 @@ void VRWeaponsTick(FLevelLocals *level, bool live)
 	{
 		VRPickHand off;
 		// L2 (roth_handstate.h): the off hand's grip is the weapon's only while nobody else holds that hand (an item, a
-		// held object, the Colt's reload); and ONE MOD PER PRESS (roth_grabglue.h): a press RSQ Distance Grab takes (an
-		// offered item at that hand) is not the fore-end's
-		const bool grip = VRPickHandNow(VR_OFFHAND, off) && off.gripClosed && HandMayAct(VR_OFFHAND, hands::Owner::Weapon)
-			&& (S.latch.engaged || !GrabGlueTakesGrip(level, VR_OFFHAND));
+		// held object, the Colt's reload)
+		const bool grip = VRPickHandNow(VR_OFFHAND, off) && off.gripClosed && HandMayAct(VR_OFFHAND, hands::Owner::Weapon);
 		engaged = S.latch.Feed(Barrel(pmo), Metres(pmo->OffhandPos - pmo->AttackPos), grip, Settings());
 	}
 	else S.latch.Reset();
@@ -340,9 +337,8 @@ void VRWeaponsTick(FLevelLocals *level, bool live)
 		double f, l, u;
 		BodyFrame(pmo, pmo->AttackPos, f, l, u);
 		VRPickHand mh;
-		// L2, and ONE MOD PER PRESS: a press RSQ Distance Grab takes (an offered item at the hand) is not a body slot's
-		const bool grip = VRPickHandNow(VR_MAINHAND, mh) && mh.gripClosed && HandMayAct(VR_MAINHAND, hands::Owner::Weapon)
-			&& !GrabGlueTakesGrip(level, VR_MAINHAND);
+		// L2: the main hand's grip is a body slot's only while nobody else holds that hand
+		const bool grip = VRPickHandNow(VR_MAINHAND, mh) && mh.gripClosed && HandMayAct(VR_MAINHAND, hands::Owner::Weapon);
 		const HolsterEvent e = S.rig.Step(true, f, l, u, grip, World(held));
 		if (e.act != HOLSTER_NONE) Act(e, held);
 	}

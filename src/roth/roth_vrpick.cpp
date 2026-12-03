@@ -10,14 +10,20 @@
 //
 //   what the hand does                                    what runs              the original
 //   ----------------------------------------------------- ---------------------- ------------------------------
-//   ITEMS: RSQ Distance Grab (the owner's package, wadsrc/static/filter/vrealms, glued by roth_grabglue.cpp): the
-//     palm turned out aims its cone, the flick pulls, the open palm catches; the grip on an item at the hand takes it.
-//     A catch is the original's pickup from that hand (VRPickTakeCaught -> DoUse).
+//   ITEMS (THE PICKUP, UpdatePickup / PickupGrip): the     DoUse -> Activate(Use) activate_targeted_object's
+//     closest item -- the level's own (the original's      (the original's        type-4 pickup or the chain's
+//     pickups) or one the player let go of -- within        pickup), the fly-in    0x29 give
+//     0.3 m of the palm, else in a 5-degree cone as far
+//     as the original's use reaches; it GLOWS; the GRIP
+//     takes it. STICKY (roth_vr_sticky_grab, owner
+//     2026-12-03): it stays in the hand; squeeze again and
+//     let go to drop, throw or put it over the shoulder.
 //   the hand on a usable thing, within 0.3 m in front of  ClassifyPick           classify_cursor_target_object
-//     it (THE REACH): GRIP uses it (not an item: those    Activate(Use)          activate_targeted_object
-//     are the grab's)
-//   TRIGGER on what the hand is on                        ExaminePick            examine_object_under_cursor
-//   No laser of VRealms' own: the one laser is Distance Grab's (owner, 2026-11-24).
+//     it (THE REACH): it glows (an object) or ticks (a     Activate(Use)          activate_targeted_object
+//     wall, a door); GRIP uses it
+//   TRIGGER on the closest item, else what the hand is on ExaminePick            examine_object_under_cursor
+//   Y (left controller): the inventory, as the 'I' key (VRPickButtonResponder).
+//   RSQ Distance Grab was removed from the Realms on 2026-12-03 (owner: one grab system); no laser is drawn.
 //
 // Reach is the original's (L1, roth_vrrules.h: depth < 600 from the body). Who owns each hand is L2's (L2Tick): the
 // Colt's reload parts, a world gesture (a lever, a key in its lock, a door's handle), the fore-end, the Lamp or the
@@ -138,7 +144,6 @@
 #include "roth_candles.h"
 #include "roth_gestures.h"
 #include "roth_held.h"
-#include "roth_grabglue.h"
 #include "roth_worldhands.h"
 #include "roth_worldhandslogic.h"
 #include "roth_handstate.h"
@@ -146,6 +151,9 @@
 #include "actorinlines.h"
 #include "d_player.h"
 #include "d_event.h"
+#include "keydef.h"
+#include "menustate.h"     // menuactive
+#include "g_game.h"
 #include "g_levellocals.h"
 #include "c_cvars.h"
 #include "c_dispatch.h"
@@ -165,9 +173,9 @@
 EXTERN_CVAR(Int, vr_mode)   // file scope, never inside a namespace
 CVAR(Bool, roth_vrpick, true, 0)          // the VR hands' picker; not saved
 CVAR(Bool, roth_vrpick_debug, false, 0)   // a line per change of what each hand points at
-// THE HEADSET'S LIVE METRE for RSQ Distance Grab's scripts (wadsrc/static/filter/vrealms/zscript/rsqdg/reach.zs
-// RSQDG_Reach.UnitsPerMetre): written every tic from the VR scale (VR_UnitsPerMeter). Not saved.
-CVAR(Float, roth_vr_metre_live, 0.f, 0)
+// STICKY GRAB (owner in the headset, 2026-12-03: "im always dropping things"): squeeze once to take an item, it stays
+// in the hand with the grip open; squeeze again and let go to drop, throw or put it over the shoulder. Not saved.
+CVAR(Bool, roth_vr_sticky_grab, true, 0)
 
 namespace roth
 {
@@ -535,7 +543,8 @@ void Haptic(int role, double amp, double ms, const char *why = nullptr)
 }
 
 // THE FEEDBACK TABLE'S PULSES (docs/VR_INTERACTION.md 4b), one place for their strengths.
-constexpr double kTickAmp = 0.12, kTickMs = 12;       // the hand touches something usable: a light tick
+constexpr double kTickAmp = 0.35, kTickMs = 25;       // the hand comes onto something it can grab or use: a tick you feel
+                                                      // (was 0.12 / 12: owner 2026-12-03, "i've no feedback")
 constexpr double kUseAmp = 0.45, kUseMs = 35;         // a squeeze uses it: a firm pulse
 constexpr double kRefuseAmp = 0.30, kRefuseMs = 12;   // a squeeze refused: a double buzz, the second 3 tics on
 constexpr int    kRefuseGapTics = 3;
@@ -839,7 +848,11 @@ void GlowTick(FLevelLocals *level, AActor *pmo, bool live)
 	{
 		const HandState &h = P.hand[role];
 		if (!h.valid) continue;
-		if (h.xrPick != nullptr) want[role] = h.xrPick;   // a dropped item in reach (the original's items glow as Distance Grab's)
+		if (h.xrPick != nullptr) want[role] = h.xrPick;   // the closest thing to pick up (a level item or a dropped one)
+		// ONE LANGUAGE FOR EVERYTHING THE HAND CAN WORK (owner 2026-12-03: "ive no idea what my hands are considering
+		// grabbing"): with nothing to pick up, the thing the hand is on glows too when a squeeze would use it -- a switch,
+		// a candle, a plate. Walls and doors have no actor to wear a glow: the tick marks them (kTickAmp).
+		else if (h.havePick && h.pick.kind == Pick::Prop && h.pick.actor != nullptr && h.cls.CanUse()) want[role] = h.pick.actor;
 		have[role] = want[role] != nullptr && (h.gripClosed || h.trigDown);
 	}
 	if (want[0] != nullptr && want[0] == want[1]) { have[0] = have[0] || have[1]; want[1] = nullptr; }
@@ -887,6 +900,34 @@ void ReadButtons(HandState &h, bool &gripEdge, bool &trigEdge)
 // the hand (the pickup's fly-in, InterfaceFlyItemToHand).
 constexpr double kXRGrabM = 0.3, kXRRangedDeg = 5.0, kXRRangedM = 5.0;
 
+// THE LEVEL'S ITEMS (owner 2026-12-03: one grab system; RSQ Distance Grab is off in the Realms, CVARINFO rsqdg_on):
+// every Realms object whose use is the original's pickup (ObjectIsPickupItem: the type-4 pickup, or a chain that gives
+// it), gathered once a tic for both hands. Never kept past the tic: an actor taken this tic is gone by the next.
+const std::vector<AActor *> &LevelPickups(FLevelLocals *level)
+{
+	static std::vector<AActor *> list;
+	static FLevelLocals *lvl = nullptr;
+	static int tic = -1;
+	if (level == lvl && level != nullptr && level->maptime == tic) return list;
+	lvl = level;
+	tic = level != nullptr ? level->maptime : -1;
+	list.clear();
+	if (level == nullptr) return list;
+	static const FName kinds[2] = { FName("RealmsTakeable"), FName("LoaderProp") };
+	for (const FName &k : kinds)
+	{
+		if (PClass::FindActor(k) == nullptr) continue;
+		auto it = level->GetThinkerIterator<AActor>(k);
+		AActor *mo;
+		while ((mo = it.Next()) != nullptr)
+		{
+			if ((mo->ObjectFlags & OF_EuthanizeMe) || (mo->renderflags & RF_INVISIBLE) || mo->sprite <= 0) continue;
+			if (ObjectIsPickupItem(mo)) list.push_back(mo);
+		}
+	}
+	return list;
+}
+
 DVector3 PickBoxMiddle(AActor *mo)
 {
 	DVector3 lo, hi;
@@ -920,7 +961,7 @@ void UpdatePickup(int role, HandState &h, AActor *pmo, bool haveRay)
 	DVector3 o, fwd, r, u;
 	if (!VRHandPose_MapFrame(role, o, fwd, r, u)) fwd = h.handFwd;
 	if (fwd.Length() < 1e-6) return;
-	// the candidates: the loose items only (the original's items lying in the level are RSQ Distance Grab's)
+	// the candidates: the items the player let go of (ours), and the level's own items (the original's pickups)
 	struct Cand { AActor *mo; int loose; DVector3 mid; bool far; };
 	std::vector<Cand> cands;
 	for (int i = 0; i < PhysicsLooseCount(); i++)
@@ -928,6 +969,13 @@ void UpdatePickup(int role, HandState &h, AActor *pmo, bool haveRay)
 		int item = 0;
 		DVector3 c;
 		if (PhysicsLooseAt(i, item, c)) cands.push_back({ nullptr, i, c, (c - h.palm).Length() > kXRRangedM * upm });
+	}
+	// a level item reaches from range only as far as the original's own use does (L1, D2: planar 268 from the body)
+	for (AActor *mo : LevelPickups(P.level))
+	{
+		const DVector3 mid = PickBoxMiddle(mo);
+		const bool far = rules::BodyDepth(pmo->X(), pmo->Y(), mid.X, mid.Y) >= rules::kUseDepth;
+		cands.push_back({ mo, -1, mid, far });
 	}
 	// _get_closest_grab: the nearest middle inside the sphere; else _get_closest_ranged: the smallest angle in the cone
 	const Cand *best = nullptr;
@@ -963,8 +1011,8 @@ void UpdatePickup(int role, HandState &h, AActor *pmo, bool haveRay)
 	{
 		if (best != nullptr)
 		{
-			Printf("[roth_vrpick] %s hand's closest pickup (XR Tools): %s%s at %.2f m from the palm -- it glows; the grip takes it\n",
-				RoleName(role), best->loose >= 0 ? "a loose item, " : "", ranged ? "in the 5-degree cone" : "in the 0.3 m grab sphere",
+			Printf("[roth_vrpick] %s hand's closest pickup: %s%s at %.2f m from the palm -- it glows; the grip takes it\n",
+				RoleName(role), best->loose >= 0 ? "a loose item, " : "a level item, ", ranged ? "in the 5-degree cone" : "in the 0.3 m grab sphere",
 				(best->mid - h.palm).Length() / upm);
 			Haptic(role, kTickAmp, kTickMs, "a pickup in reach: the light tick");
 		}
@@ -1066,27 +1114,16 @@ bool ReachProbe(int role, const HandState &h, AActor *pmo, Pick &p, CursorClass 
 
 int GripUse(int role, HandState &h, AActor *pmo, bool haveRay)
 {
-	// RSQ DISTANCE GRAB'S GRIP FIRST (owner 2026-11-24: "bring back distance grab"; roth_grabglue.h GrabGlueTakesGrip): a
-	// hand on an item the package takes (its walk-up grab) or carrying what its palm caught -- that press is the
-	// package's, sent to it at the squeeze.
-	if (GrabGlueTakesGrip(P.level, role))
-	{
-		if (Logging())
-			Printf("[roth_vrpick] %s hand grip: RSQ Distance Grab's grip takes this press (its walk-up grab or its carry)\n", RoleName(role));
-		GrabGlueGripPress(P.level, role);
-		return 1;
-	}
 	if (BackpackGrip(role, h, pmo)) return 1;
 	if (PickupGrip(role, h, pmo)) return 1;   // XR Tools' pickup: the closest pickable thing
 	// THE TALL WICKS (owner, Q13): the hand with the struck match points its flame at a wick in reach and grips.
 	if (haveRay && HeldMatchIn(role) && CandlesPointGrip(role, h.tip, h.dir)) return 1;
 	// WHAT THE HAND IS ON (THE REACH): a usable thing within reach in front of the hand -- a switch, a wall's use, a
-	// door -- is the original's use from this hand. Items are Distance Grab's.
+	// door, an item the pickup's cone missed -- is the original's use from this hand.
 	Pick p;
 	CursorClass c;
 	if (ReachProbe(role, h, pmo, p, c))
 	{
-		if (p.kind == Pick::Prop && ObjectIsPickupItem(p.actor)) return 0;
 		if (c.CanUse()) { DoUse(role, p, c, pmo, "the grip on what the hand is on", true); return 1; }
 	}
 	if (Logging())
@@ -1140,6 +1177,7 @@ Step2 L2Tick(int role, HandState &h, AActor *pmo, bool haveRay, bool gripEdge, b
 	f.weaponInHand = HandHoldsWeapon(role);
 	// the item carried in the hand, unless a weapon is drawn in it (the weapon's grip wins while it is drawn: PublishHeld)
 	f.itemCarried = role == ItemHandRole() && SelectedItem() > 0 && !f.weaponInHand;
+	f.sticky = roth_vr_sticky_grab;
 	PickerClaims claims(role, h, pmo, haveRay);
 	const hands::Step st = L.Tick(f, claims);
 	gHoldEnded[role] = st.holdEnded;
@@ -1155,7 +1193,8 @@ Step2 L2Tick(int role, HandState &h, AActor *pmo, bool haveRay, bool gripEdge, b
 		gItemSlot = inv != nullptr ? inv->RightHand() : -1;
 		gItemId = gItemSlot >= 0 ? inv->Slot(gItemSlot).id : 0;
 		Haptic(role, kHoldAmp, kHoldMs, "the hand closes on its item");
-		Printf("[roth_vrpick] %s hand closes on item %d in it (nothing to use there): HOLDING -- let go to stow it\n", RoleName(role), SelectedItem());
+		Printf("[roth_vrpick] %s hand closes on item %d in it (nothing to use there): HOLDING -- %s\n", RoleName(role), SelectedItem(),
+			roth_vr_sticky_grab ? "squeeze again and let go to drop or stow it" : "let go to stow it");
 	}
 	if (L.state != gLoggedState[role] || L.owner != gLoggedOwner[role])
 	{
@@ -1203,8 +1242,6 @@ void TickHand(int role, AActor *pmo)
 	const bool gripWasClosed = h.gripClosed;
 	ReadButtons(h, gripEdge, trigEdge);
 	const bool releaseEdge = h.valid && gripWasClosed && !h.gripClosed;
-	// The grip opened: the release of a press RSQ Distance Grab was handed at the squeeze (roth_grabglue.h).
-	if (gripWasClosed && !h.gripClosed) GrabGlueGripRelease(P.level, role);
 
 	if (Logging())
 	{
@@ -1345,7 +1382,7 @@ void TickHand(int role, AActor *pmo)
 
 	// ---- HAPTIC TICK on the hand coming onto something actionable ----
 	const bool actionable = h.havePick && (h.cls.CanUse() || h.cls.CanExamine());
-	if (actionable && !SamePickTarget(h.pick, h.hover)) { h.hover = h.pick; Haptic(role, 0.12, 12); }
+	if (actionable && !SamePickTarget(h.pick, h.hover)) { h.hover = h.pick; Haptic(role, kTickAmp, kTickMs); }
 	else if (!actionable) h.hover = Pick{};
 
 	// Nothing is drawn from the hand: the one laser is RSQ Distance Grab's. THE GLOW is GlowTick's.
@@ -1640,32 +1677,6 @@ bool VRPickFlamePoints(int role, DVector3 &tip, DVector3 &palm)
 }
 
 
-bool VRPickTakeCaught(int role, AActor *item)
-{
-	if (item == nullptr || role < 0 || role > 1) return false;
-	AActor *pmo = (consoleplayer >= 0 && consoleplayer < MAXPLAYERS) ? players[consoleplayer].mo : nullptr;
-	if (pmo == nullptr) return false;
-	// The palm the item arrived at (as drawn), else the item itself: the original's cursor on it from there.
-	HandState tmp;
-	const DVector3 at = item->PosPlusZ(item->Height * 0.5);
-	const DVector3 from = FingerRay(role, tmp, pmo) ? tmp.palm : at;
-	Pick p;
-	p.kind = Pick::Prop;
-	p.actor = item;
-	p.hitPos = at;
-	p.dist = (at - from).Length();
-	const CursorClass c = ClassifyPick(p, pmo, BodyDepth(pmo, p));
-	if (!c.CanUse())
-	{
-		Printf("[roth_vrpick] %s hand: distance grab catch -- %s\n", RoleName(role), WhyNotUse(c).GetChars());
-		return false;
-	}
-	InterfacePickupArrived(true);   // Distance Grab flew it here: the original's fly-in does not fly it again
-	const bool took = DoUse(role, p, c, pmo, "distance grab catch", true);
-	InterfacePickupArrived(false);
-	return took;
-}
-
 double VRPickUnitsPerMetre() { return UPM(); }
 
 bool VRPickHandNow(int role, VRPickHand &out)
@@ -1850,10 +1861,21 @@ bool VRPickTesting() { return P.test; }
 // use key so i have to use the gestures and world"): with the hands live, only the hands use the world.
 bool VRPickHandsOwnTheWorld() { return roth_vrpick && (P.test ? P.testHands != 0 : HeadsetOn()); }
 
+bool VRPickButtonResponder(const event_t *ev)
+{
+	if (ev == nullptr || (ev->type != EV_KeyDown && ev->type != EV_KeyUp) || ev->data1 != KEY_PAD_Y) return false;
+	if (!roth_vrpick || !HeadsetOn() || gamestate != GS_LEVEL || menuactive != MENU_Off || P.level == nullptr) return false;
+	if (ev->type == EV_KeyDown)
+	{
+		Printf("[roth_vrpick] the inventory button (Y): the inventory opens or closes, as the 'I' key\n");
+		AddCommandString("roth_invpanel");
+	}
+	return true;
+}
+
 void VRPickTick(FLevelLocals *level, bool modal)
 {
 	if (level == nullptr) return;
-	if (fabs((double)roth_vr_metre_live - UPM()) > 0.01) roth_vr_metre_live = (float)UPM();   // Distance Grab's metre
 	if (P.level != level) { ForgetLevel(); P.level = level; }
 
 	player_t *player = level->GetConsolePlayer();

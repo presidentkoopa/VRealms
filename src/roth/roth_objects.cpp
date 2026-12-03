@@ -223,7 +223,7 @@ struct Pending
 	// +9 has neither type-4 refusal (0x12). Whatever its command id: most Realms items carry one, and their use
 	// record's chain gives them (0x29). Spawned as RealmsTakeable (wadsrc/static/zscript/actors/realmsgrab.zs),
 	// which draws and behaves exactly as LoaderProp until the runtime finds the original's use picks it up
-	// (roth_runtime.h ObjectIsPickupItem, roth_grabglue.cpp) -- then RSQ Distance Grab may take it. Meshes stay
+	// (roth_runtime.h ObjectIsPickupItem) -- then the VR hands' pickup takes it (roth_vrpick.cpp). Meshes stay
 	// LoaderProp: their model frames are bound to that class.
 	bool   plainPicture = false;
 };

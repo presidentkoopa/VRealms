@@ -989,7 +989,6 @@ set (PCH_SOURCES
 	roth/roth_darkness.cpp
 	roth/roth_vrpick.cpp
 	roth/roth_xrpose.cpp
-	roth/roth_grabglue.cpp
 	roth/roth_gestures.cpp
 	roth/roth_vrweapons.cpp
 	roth/roth_coltvr.cpp

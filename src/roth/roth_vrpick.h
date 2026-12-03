@@ -21,6 +21,8 @@
 struct FLevelLocals;
 class AActor;
 
+struct event_t;
+
 namespace roth
 {
 
@@ -104,10 +106,9 @@ bool VRPickHandsOwnTheWorld();
 // (roth_runtime.cpp UseByHand) read this instead of the aim pose's angles. False: no hand this tic.
 bool VRPickHandRay(int role, DVector3 &start, DVector3 &dir, bool *fromFinger = nullptr);
 
-// THE DISTANCE GRAB'S CATCH (RSQ Distance Grab, wadsrc_dgrab; the glue in wadsrc/static/zscript/actors/
-// realmsgrab.zs): a Realms item that flew into hand `role` is taken by the original's pickup -- the hands' own
-// use path (DoUse -> Activate(Use) -> activate_targeted_object's type-4 branch, give_item_by_dbase_id), gated
-// by the original's cursor on it from the palm. True when the original took it (the actor is gone).
-bool VRPickTakeCaught(int role, AActor *item);
+// THE INVENTORY BUTTON (owner in the headset, 2026-12-03: "i have no inventory"): the left controller's Y opens
+// and closes the inventory, as the 'I' key does (roth_invpanel), while the VR hands are live in play. From
+// G_Responder; true = the key was eaten (its bind, the automap, does not run).
+bool VRPickButtonResponder(const event_t *ev);
 
 } // namespace roth

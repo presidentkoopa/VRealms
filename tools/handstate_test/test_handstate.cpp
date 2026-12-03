@@ -234,8 +234,69 @@ static void TestRules()
 		}
 }
 
+// STICKY GRAB (owner 2026-12-03): squeeze once to take, squeeze again to let go.
+static void TestStickyGrab()
+{
+	hands::Facts f; f.sticky = true;
+	// a pickup: the release of the squeeze that took it keeps it
+	Driver d; Script c; c.use = 1;
+	d.Tic(false, f, c);
+	d.Tic(true, f, c);
+	d.h.BeginPickup();
+	for (int t = 0; t < 5; t++) d.Tic(true, f, c);
+	d.h.Landed();
+	hands::Step s = d.Tic(false, f, c);
+	CHECK(!s.holdEnded && d.h.itemHeld && d.h.owner == Owner::Item, "sticky: the take's own release keeps the item");
+	for (int t = 0; t < 30; t++) { s = d.Tic(false, f, c); CHECK(!s.holdEnded && d.h.itemHeld, "sticky: held with the grip open"); }
+	CHECK(!d.h.MayAct(Owner::Picker) && !d.h.Empty(), "sticky: a held item keeps the hand");
+	// the second squeeze: still held while closed (a twist, a throw's swing), let go at its release
+	s = d.Tic(true, f, c);
+	CHECK(!s.holdEnded && d.h.itemHeld && d.h.letGoArmed && s.gripTo == Owner::Item, "sticky: the second squeeze is the item's, armed");
+	for (int t = 0; t < 10; t++) { s = d.Tic(true, f, c); CHECK(!s.holdEnded && d.h.itemHeld, "sticky: held through the second squeeze"); }
+	s = d.Tic(false, f, c);
+	CHECK(s.holdEnded && !d.h.itemHeld && !d.h.letGoArmed && d.h.owner == Owner::None, "sticky: its release lets go");
+	s = d.Tic(false, f, c);
+	CHECK(!s.holdEnded, "sticky: nothing more ends");
+	// a squeeze while it still flies in does not arm: its release keeps the item
+	Driver e; Script c2; c2.use = 1;
+	e.Tic(false, f, c2); e.Tic(true, f, c2); e.h.BeginPickup();
+	e.Tic(false, f, c2);
+	CHECK(e.h.itemHeld, "sticky: let go during the flight keeps it");
+	e.Tic(true, f, c2);
+	CHECK(!e.h.letGoArmed, "sticky: a squeeze in flight does not arm");
+	s = e.Tic(false, f, c2);
+	CHECK(!s.holdEnded && e.h.itemHeld, "sticky: its release keeps it");
+	e.h.Landed();
+	e.Tic(true, f, c2);
+	s = e.Tic(false, f, c2);
+	CHECK(s.holdEnded, "sticky: after landing, squeeze and release lets go");
+	// the hand closing on its carried item: the same
+	Driver g; Script c3; hands::Facts fc = f; fc.itemCarried = true; c3.use = 0;
+	g.Tic(false, fc, c3);
+	s = g.Tic(true, fc, c3);
+	CHECK(s.tookHold && g.h.itemHeld && !g.h.letGoArmed, "sticky: closing on the carried item takes it");
+	s = g.Tic(false, fc, c3);
+	CHECK(!s.holdEnded && g.h.itemHeld, "sticky: that squeeze's release keeps it");
+	g.Tic(true, fc, c3);
+	s = g.Tic(false, fc, c3);
+	CHECK(s.holdEnded, "sticky: the next squeeze's release lets go");
+	// the game takes the item away: no hold, nothing armed
+	Driver k; Script c4; c4.use = 1;
+	k.Tic(false, f, c4); k.Tic(true, f, c4); k.h.BeginPickup(); k.h.Landed(); k.Tic(false, f, c4); k.Tic(true, f, c4);
+	k.h.Drop();
+	s = k.Tic(false, f, c4);
+	CHECK(!s.holdEnded && !k.h.letGoArmed, "sticky: an item the game took away ends nothing");
+	// controller lost while held: the hold ends (as before)
+	Driver m; Script c5; c5.use = 1;
+	m.Tic(false, f, c5); m.Tic(true, f, c5); m.h.BeginPickup(); m.h.Landed(); m.Tic(false, f, c5);
+	hands::Facts lost; lost.sticky = true;
+	s = m.h.Tick(lost, c5);
+	CHECK(s.holdEnded, "sticky: the controller lost ends the hold");
+}
+
 int main()
 {
+	TestStickyGrab();
 	TestFreeTargeting();
 	TestClaimOrder();
 	TestPickerIsOneTic();
