@@ -10446,12 +10446,60 @@ CCMD(roth_at)
 	gTimedCommands.emplace_back(atoi(argv[1]), cmd);
 }
 
+// roth_onmap <MAP>[@visit] <tic> <command ...> -- TEST TOOL, for a run that crosses maps (a chapter, the game).
+// The command is queued, as roth_at <tic> would, each time the level named MAP starts for the `visit`-th time in this
+// run (1 = the first; no @visit = every time). A start is a level whose name differs from the last one drained, or
+// whose maptime ran backwards (a warp back into the same map). roth_at itself is unchanged.
+struct MapCommand { std::string map; int visit; int tic; std::string cmd; };
+static std::vector<MapCommand> gMapCommands;
+static std::vector<std::pair<std::string, int>> gMapVisits;
+static std::string gDrainMap;
+static int gDrainTime = -1;
+
+CCMD(roth_onmap)
+{
+	if (argv.argc() < 4) { Printf("roth_onmap <MAP>[@visit] <level tic> <console command ...>\n"); return; }
+	MapCommand m;
+	m.map = argv[1];
+	m.visit = 0;
+	const size_t atSign = m.map.find('@');
+	if (atSign != std::string::npos) { m.visit = atoi(m.map.c_str() + atSign + 1); m.map.resize(atSign); }
+	m.tic = atoi(argv[2]);
+	for (int i = 3; i < argv.argc(); i++) { if (i > 3) m.cmd += ' '; m.cmd += argv[i]; }
+	gMapCommands.push_back(m);
+}
+
 bool TimedCommandsPending() { return !gTimedCommands.empty(); }   // namespace roth, see roth_runtime.h
 
 namespace {   // declared inside the file's anonymous namespace near the top, so defined in one too
 void DrainTimedCommands(FLevelLocals *level)
 {
-	if (gTimedCommands.empty() || level == nullptr) return;
+	if (level == nullptr) return;
+	if (!gMapCommands.empty())
+	{
+		const std::string name = level->MapName.GetChars();
+		if (stricmp(name.c_str(), gDrainMap.c_str()) != 0 || level->maptime < gDrainTime)
+		{
+			int visit = 1;
+			bool known = false;
+			for (auto &v : gMapVisits)
+				if (!stricmp(v.first.c_str(), name.c_str())) { visit = ++v.second; known = true; break; }
+			if (!known) gMapVisits.emplace_back(name, 1);
+			// the commands still pending belong to the level left behind: they do not run on this one
+			if (!gDrainMap.empty()) gTimedCommands.clear();
+			int queued = 0;
+			for (const MapCommand &m : gMapCommands)
+				if (!stricmp(m.map.c_str(), name.c_str()) && (m.visit == 0 || m.visit == visit))
+				{
+					gTimedCommands.emplace_back(m.tic, m.cmd);
+					queued++;
+				}
+			Printf("roth_onmap: %s starts, visit %d (maptime %d): %d command(s) queued\n", name.c_str(), visit, level->maptime, queued);
+		}
+		gDrainMap = name;
+		gDrainTime = level->maptime;
+	}
+	if (gTimedCommands.empty()) return;
 	const int now = level->maptime;
 	std::vector<std::pair<int, std::string>> due, keep;
 	for (auto &e : gTimedCommands) (e.first <= now ? due : keep).push_back(e);
