@@ -34,13 +34,26 @@ the physics (hands stop at walls), movement, the wrist panel. Each is a candidat
 
 ## What has and has not been checked (2026-12-04)
 
-- Checked: `tools/roth_syntaxcheck.sh roth_vrpick` passes; `tools/handstate_test` 3024 passed, 0 failed.
-- Not checked: no MSVC build, no run on the owner's PC, not seen in the headset. The commit this branch starts from
-  (9949eed, "One grab system") was itself never built with MSVC, so the first build tests both.
+Verified, on the owner's PC through the bridge:
+- **It builds with MSVC**: `build RelWithDebInfo: exit=0, 348s` (bridge request fb014). This was also the first MSVC
+  build of 9949eed ("One grab system").
+- **The hands do what the table says**, flat, STUDY1, controllers driven by `roth_xrpose`
+  (`tools/claude_bridge/cfg/baseline_flat.cfg`, log `log-baseline_flat.txt`, request fb020):
+  - a touch and grip on the Helm (object 169/0): `USE object ... acted`, `PICKUP: the original gave item 45 ... in the
+    inventory, selected, as the original leaves it (baseline: no hold)`; the grip opening logs no hold ending, nothing
+    loose, nothing stowed;
+  - a grip on nothing with an item selected: `nothing`;
+  - pointing at the Colt magazine from 1.4 m and gripping: `USE object at depth 346 ... acted`, item 51 given;
+  - pointing at wall face 1386 from 148 units and gripping: `USE wall face at depth 360 ... acted`; from 270 units
+    (depth 604, past the original's 600): not usable, nothing happens;
+  - the off hand's use carries the selected item (`off hand (right side) ... with the right-hand item 51 -> acted`).
+- Engine-free: `tools/handstate_test` 3024 passed, 0 failed.
+
+Not seen: the headset. Feel, the glow's visibility, and whether pointing with no beam reads well are the owner's to judge.
 
 ## What comes next, in order
 
-1. Build this on the owner's PC; fix whatever MSVC refuses before anything else.
-2. The owner plays the house with it. Kept or changed on his word.
-3. A scripted start-to-credits run of all 44 maps on the original's verbs, diffed against ROTH.C.
-4. Layers back one at a time. The ideas for later are in `ROTH_BETTER.md` (the coat, the shelf, the models).
+1. Done: built and run on the owner's PC (above).
+2. A scripted run of chapters 1-2 on these hands, start to card 3, on the owner's PC.
+3. The same for all 44 maps, start to credits, fixing each port gap that blocks it.
+4. Interaction rebuilt once, as one system, on that base; then the headset. The ideas for later are in `ROTH_BETTER.md` (the coat, the shelf, the models).
