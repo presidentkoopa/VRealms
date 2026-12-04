@@ -10447,7 +10447,7 @@ CCMD(roth_at)
 }
 
 // roth_onmap <MAP>[@visit] <tic> <command ...> -- TEST TOOL, for a run that crosses maps (a chapter, the game).
-// The command is queued, as roth_at <tic> would, each time the level named MAP starts for the `visit`-th time in this
+// <tic> counts from the level's start THIS visit (a map come back to keeps its maptime). The command is queued each time the level named MAP starts for the `visit`-th time in this
 // run (1 = the first; no @visit = every time). A start is a level whose name differs from the last one drained, or
 // whose maptime ran backwards (a warp back into the same map). roth_at itself is unchanged.
 struct MapCommand { std::string map; int visit; int tic; std::string cmd; };
@@ -10491,7 +10491,7 @@ void DrainTimedCommands(FLevelLocals *level)
 			for (const MapCommand &m : gMapCommands)
 				if (!stricmp(m.map.c_str(), name.c_str()) && (m.visit == 0 || m.visit == visit))
 				{
-					gTimedCommands.emplace_back(m.tic, m.cmd);
+					gTimedCommands.emplace_back(level->maptime + m.tic, m.cmd);   // a map come back to keeps its clock
 					queued++;
 				}
 			Printf("roth_onmap: %s starts, visit %d (maptime %d): %d command(s) queued\n", name.c_str(), visit, level->maptime, queued);
