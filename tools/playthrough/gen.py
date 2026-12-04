@@ -1,0 +1,128 @@
+#!/usr/bin/env python3
+"""gen.py -- writes the scripted playthrough cfgs (tools/claude_bridge/cfg/play_*.cfg).
+
+A playthrough is a list of maps in the order they are visited; each visit is a list of steps. Every use and examine is
+made by a VR hand through roth_xrpose (the real controller path), on the baseline hands (docs/VR_BASELINE.md). The
+player is PLACED at each spot unless a step says walk. Commands are queued per map visit with roth_onmap, so a run
+crosses maps. Records and objects are from tools/openables -area (docs/CHAPTERS.md names the path).
+
+    python3 tools/playthrough/gen.py            # writes every cfg
+"""
+import os
+SHOTS = "E:/DOOMWork/tools/claude_bridge_remaroth/logs/"
+HERE = os.path.dirname(os.path.abspath(__file__))
+CFG = os.path.join(HERE, "..", "claude_bridge", "cfg")
+
+class Visit:
+    def __init__(self, play, mapname, visit, start=20):
+        self.play, self.map, self.visit, self.t, self.lines = play, mapname, visit, start, []
+        self.at("roth_xrpose on 0")
+        self.at("roth_xrpose hand main 0.20 -0.30 -0.35 0 0 0 0 0 1 1")
+        self.rest()
+    def at(self, cmd, dt=2):
+        self.lines.append(f"roth_onmap {self.map}@{self.visit} {self.t} {cmd}")
+        self.t += dt
+    def note(self, s):
+        self.lines.append(f"// {s}")
+        self.at(f"echo PLAY {self.map}@{self.visit}: {s}", 1)
+    def wait(self, tics): self.t += tics
+    def rest(self): self.at("roth_xrpose hand off -0.20 -0.30 -0.35 0 0 0 0 0 0 0")
+    def shot(self, name): self.at(f"screenshot {SHOTS}{self.play}_{name}.png", 3)
+    def select(self, item): self.at(f"roth_ui_select {item}", 6)
+    def inventory(self): self.at("roth_inventory", 3)
+    def stand(self, x, y, angle512=0): self.at(f"roth_xrpose standat {x} {y} {angle512}")
+    # the off hand on an object, then its grip: the original's use (a pickup, a switch, a candle)
+    def use_object(self, s, i, label, dist=0.6, at=None, hold=24, after=6):
+        self.note(label)
+        self.rest()
+        if at is None: self.at(f"roth_xrpose stand object {s} {i} {dist}")
+        else: self.stand(*at)
+        self.at(f"roth_xrpose handat off object {s} {i}")
+        self.at(f"roth_xrpose handat off object {s} {i} palm", 3)
+        self.at("roth_xrpose grip off 1", hold)
+        self.at("roth_xrpose grip off 0", after)
+    # stand at a spot, point the off hand's straight index at a map point, grip: the original's use at range
+    def use_point(self, stand, target, label, hold=12, after=40):
+        self.note(label)
+        self.stand(*stand)
+        self.at("roth_xrpose point off -0.20 -0.20 -0.35 0 0 0 0 0 0 1")
+        for _ in range(3): self.at(f"roth_xrpose pointat off {target[0]} {target[1]} {target[2]}")
+        self.at("roth_xrpose log")
+        self.at("roth_xrpose grip off 1", hold)
+        self.at("roth_xrpose grip off 0", after)
+        self.rest()
+    def walk(self, tics, label):
+        self.note(label)
+        self.at("+forward", tics)
+        self.at("-forward", 10)
+    def quit(self):
+        self.at("echo PLAY END", 2)
+        self.at("quit")
+
+HEADER = """// {title}
+// Written by tools/playthrough/gen.py: do not edit by hand. Baseline hands (docs/VR_BASELINE.md), flat, controllers
+// driven by roth_xrpose; the player is placed at each spot unless a step walks. One block per map visit (roth_onmap).
+logfile {name}
+roth_movies 0
+roth_lighting 1
+roth_palette_shading 1
+roth_vr_units_per_metre 100
+roth_vrpick_debug 1
+roth_trigger_debug 1
+"""
+
+def write(name, title, visits):
+    with open(os.path.join(CFG, name + ".cfg"), "w", newline="\n") as f:
+        f.write(HEADER.format(title=title, name=name))
+        for v in visits:
+            f.write(f"// ===== {v.map}, visit {v.visit} =====\n")
+            f.write("\n".join(v.lines) + "\n")
+    print(name, [(v.map, v.visit, v.t) for v in visits])
+
+def chapter1(v):
+    v.use_object(412, 0, "ch1: the Book (#205)")
+    v.use_object(411, 0, "ch1: the magazines (#410)")
+    v.use_object(305, 0, "ch1: the Colt (#416)", dist=0.5)
+    v.note("ch1: the Matchbox selected")
+    v.select(16)
+    for i in (0, 1):
+        v.use_object(368, i, f"ch1: tall candle {i} (#4)", at=(-150, 556, 128), hold=20, after=40)
+    for s in (211, 210):
+        v.use_object(s, 0, f"ch1: the landing candelabra s{s} (#212)", hold=20, after=20)
+    v.note("ch1: wait for the painting (#4: 30 + 310 + 70 tics)")
+    v.wait(420)
+    v.use_object(58, 0, "ch1: the Key in the niche (#89)", at=(-200, 562, 128), hold=30)
+    v.use_point((448, 500, 256), (448, 396, 520), "ch1: the Study door (#11), the Key selected", after=60)
+    v.shot("ch1_door_open")
+    v.walk(70, "ch1: walk into the Study: card 2 (#299)")
+    v.wait(30)
+    v.shot("ch1_study")
+    v.inventory()
+
+def study_ch2(v):
+    for s, i, what in ((214, 0, "Statuette #58"), (216, 1, "Statuette #540"), (212, 0, "Statuette #23"), (318, 0, "Statuette #74"),
+                       (401, 0, "Mask #351"), (401, 1, "Mask #301"), (401, 2, "Mask #171"), (362, 3, "Sword #332"), (317, 0, "Shield #320")):
+        v.use_object(s, i, f"ch2 Study: {what}")
+    v.inventory()
+    v.use_point((-320, -480, 256), (-320, -576, 520), "ch2 Study: the bookcase (#353, face 1030)", after=80)
+    v.shot("ch2_bookcase")
+    v.walk(60, "ch2 Study: through the bookcase (#362: the first creature)")
+    v.note("ch2 Study: placed on the cellar stair (sector id 38, #404: the warp to MAS3)")
+    v.stand(-1338, -2528, 0)
+    v.wait(40)
+
+def house():
+    name = "play_house"
+    a = Visit(name, "STUDY1", 1)
+    chapter1(a)
+    study_ch2(a)
+    b = Visit(name, "MAS3", 1)
+    b.note("arrived in MAS3")
+    b.wait(20)
+    b.shot("mas3_arrival")
+    b.inventory()
+    b.quit()
+    write(name, "THE HOUSE: chapters 1 and 2 by script (as far as it is written)", [a, b])
+
+if __name__ == "__main__":
+    house()
