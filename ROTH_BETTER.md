@@ -382,6 +382,47 @@ inventory is large and used constantly, so the payoff is bigger here than in a s
 item records, pickup and use. §13 applies — the *contents and behaviour* must be 1:1, the way you
 reach into them is free.
 
+### Expanded 2026-10-19 — the owner's layout
+
+Still `idea`, and explicitly for the VRealms phase: after Realms renders and plays 1:1, not before.
+
+**The coat opens like a triptych.** The torso is the centre panel and each side of the coat is a
+wing. **Only one side opens at a time**, because one hand holds the coat open while the other reaches
+in. So you always reach across your body into the opposite wing, which is how you really get
+something out of an inside pocket. It also makes opening the coat a commitment: you cannot do it
+mid-fight.
+
+**Per side, eight places to keep things:**
+
+| where | count | when you can reach it |
+|---|---|---|
+| coat lining | 3 | that side held open |
+| inside pockets | 2 | that side held open |
+| body holsters: chest, hip, thigh | about 3 | always, coat open or shut |
+
+That is 16 in all. Roles are deliberately not fixed yet. The owner's starting points:
+
+- **The six lining spots, three a side, are the original's top six inventory slots**, the ones
+  keyed 1 to 6. (Owner's recollection of the original. Read the hotkey rule from ROTH.C before
+  building on it.)
+- **Weapons live in the coat, not on show.** Adam is not visibly covered in guns and staves, so
+  they must be inside the coat. Long things like the staff could sit down the back of the lining
+  and be drawn over the shoulder. Sidearms could sit at the inner chest.
+- **The pockets hold the long tail.** With a hand near or on one, a web of items blooms out of it:
+  healing, puzzle items and the rest. Close your grip on one to pull it out. Realms has 281
+  inventory items, so this layer carries most of them. The original sorts items into tabs, which
+  the pockets could follow; the tab data is still unread (`ROTH_GAME_PORT.md` §7, `0x7123c`).
+- **A deeper inventory, System Shock 2 style,** for slow work: combining items, reading, examining.
+
+**What Realms' logic requires underneath, per §13:** the left hand is the weapon hand and the right
+hand holds the *selected* item, which is what the game's scripts test (opcode `0x27`). There is no
+drop and no give-to-NPC in the original; scripts take items away. So pulling an item out of the coat
+has to end with it as the selected item, and the coat never needs a drop.
+
+**Also needed first:** the player body. `RS_Avatar` needs the rig and avatar subsystem
+(`vr_rig.*`, `vr_avatar.*`), which exists in UZDXREMA and is **not in this fork**
+(`HANDOFF_SESSION_2026-10-10.md` §2).
+
 ---
 
 ## 16. Voxelising the sprite content, and where the source data already is
@@ -493,44 +534,247 @@ opened because you clicked it in 1996. The input changes; what the game does abo
 
 ---
 
-## 20. The trenchcoat as the inventory
+## 20. A lantern you carry, and matches you strike
 
-*(idea; owner, 2026-12-04)*
+Status: `idea`. Owner's, 2026-10-19. VRealms phase, after the 1:1 work.
 
-**What Realms does.** One flat inventory panel, opened with a key, with a cell for each item.
+**What Realms does.** Its dark rooms are lit by a cone that follows the view and flickers, as if the
+player carries a candle (the lantern mode, `docs/REMAROTH_MEASURED.md` §4). There is no lantern
+object, and nothing to light.
 
-**The idea.** Adam wears a trenchcoat. Open it and the body becomes a kind of triptych: the two coat
-linings and the body between them, with items stored inside the coat and on the body. The owner will
-find a trenchcoat-wearing body model. Until then the RS Avatar body can stand in for the Doom marine.
+**The idea.**
 
-**What it would cost.** A body with a coat that opens (a rig, or two hinged panels to start), slots on
-the linings mapped to the original's inventory cells, and the hands' panel pointer working on a curved
-or angled surface instead of one plane.
+- **A real 3D lantern** carried in one hand. The light comes from the lantern, not from your
+  eyes, so you can hold it up to a painting or push it into a doorway before stepping through.
+  This also answers §12: the light stops following your head.
+- **Matches in a box.** To light anything you set the lantern down, take out the box and strike a
+  match. That costs a hand and a few seconds of fumbling with your back to the room, which is
+  exactly the tension the manor runs on.
+- **Candles you light one by one** on the candlesticks, and the room comes up around you.
+- **Fire can burn paper.** Burn a note by accident and you lose some lore, never the way forward.
+  Burn a book and it can leave behind the key that was inside it. An accident becomes a
+  discovery, and nothing quest-critical is ever lost.
 
-**Careful of.** The inventory's rules stay the original's: what a cell holds, what selecting, combining
-and examining do. The coat is a new place to show the same cells.
+**The care it needs, per §13.** Where a light or a key changes the game's state, it has to land on
+the same Realms flags and items the original sets. A key revealed by a burnt book must be the same
+item the original gives. Lighting a candle is presentation unless the original ties that light to
+a script; anything that is tied must fire the same chain.
 
 ---
 
-## 21. The inventory as a shelf
+## 21. Documents you hold: notes you unfold, books you thumb through
+
+Status: `idea`. Owner's, 2026-10-19. VRealms phase.
+
+**What Realms does.** Documents are pages in the examine screen, clicked through on a flat display.
+The text is in the game's own data (DBASE400) and its own font, so the words and the page breaks
+already exist (`GAME_inventory.md` §5, `GAME_dialogue.md` §4).
+
+**The idea.** Physical paper:
+
+- **Notes** come out of a pocket folded, and you open them with both hands.
+- **Maps** you unfold and hold up to orient yourself. That suits a game that never had an automap.
+- **Books** you open and turn with a thumb on the corner of the page.
+- **Pages are lit like the room** (§20), so in the dark you hold a note up to a candle to read it.
+
+**The one practical risk** is legibility: small text in a headset. Let the player bring a page close
+to their face, and render page text sharp enough to hold up at that distance.
+
+---
+
+> **§22 to §26 come from one design conversation with the owner, 2026-10-19.** All are `idea`
+> status and all are for the VR phase. The owner's framing: once proper VR work starts, all
+> bets are off; understanding the original is what makes that possible; and each of these is
+> to be worked on further **or dropped** when the time comes.
+
+## 22. A physical body: Boneworks-adjacent, with Realms' movement rules
+
+Status: `idea`. Owner's direction, 2026-10-19.
+
+**The aim.** A whole body with real physicality: hands that have weight and get blocked, a body
+that leans into a heavy door and braces against things. Boneworks is the reference, because its
+body is itself a physics object. Half-Life: Alyx is not, because it has no body at all. Realms
+suits this better than Doom does: it is slow, dark, and full of things to handle, and it has no
+climbing or rolling surfaces, which is where Boneworks is most frustrating.
+
+**The shape, as commonly built** (Boneworks itself is closed source):
+
+- the player rides on a physics body: a ball or capsule for the feet, with a pelvis and chest
+  stacked on it;
+- each hand is a physical object, pulled toward the real controller by springs, so it stops or
+  slows against walls and heavy things;
+- the visible body is posed on top of the physics body.
+
+**What already exists, in UZDXREMA:**
+
+- the WholeBodyIK body layer (`vr_body`), where body parts come from ranked "providers". A
+  physics rig would be one more provider, and the existing body would sit on it unchanged;
+- the physical-hands plan in `RS_WorldHands\VR_AFFECT_ENGINE.md` step 5 (a hand that stops at
+  walls, a gun that fires from where the hand really is). Not built;
+- `MASSDEF`, which already gives items weights.
+
+**What is missing.** GZDoom has no rigid-body physics: actors are upright cylinders that cannot
+tip, roll or be jointed. A physics library (Jolt, for example) would run beside the Doom world,
+with the level's walls and floors mirrored into it and rebuilt as doors and platforms move.
+
+**The one choice that matters.** Movement stays on Realms' own rules: the 65-unit step, the
+jump, fall damage, the 96-unit gap you walk through standing up (`HANDOFF_SESSION_2026-10-10_M0.md`
+§3b). The body, hands and objects are physical around that. Physics never decides how high you
+jump or whether a step can be climbed.
+
+**Script-driven props stay where the scripts put them.** Realms' scripts move and turn props,
+and a puzzle object knocked into a corner could break a puzzle. Clutter gets full physics;
+anything a script refers to does not.
+
+---
+
+## 23. Voxel items, in practice
+
+Status: `idea`. Owner's, 2026-10-19. Extends §16.
+
+**The target.** Almost every non-door object: items, interactables, doorknobs, light switches,
+clips, the snake statue in the lobby.
+
+**The method: space carving.** Start from a solid block of voxels. For each picture of the
+object from a known angle, carve away everything outside its outline. Colour each surface voxel
+from the view that faces it most squarely, in Realms' own palette, so it gets the same lighting
+and palette shading as the room. Realms suits this because:
+
+- its directional art is drawn at fixed 45° steps, and the game's tables say which picture is
+  which view, mirrored ones included;
+- one exact colour index marks see-through pixels, so every outline is clean;
+- each picture has a fixed size in world units per pixel, so the voxels come out to scale.
+
+**Sources, best first:** the examine close-up movie (DBASE300, often a full turntable); the
+several close-up renders per item; the in-world sprite as a fallback.
+
+**What carving cannot do.** It cannot see into hollows or under things, so a cup comes out
+solid. It cannot work from a single view. For front-only things: spin round ones (doorknobs,
+vases) about their axis, extrude flat ones (switches, plaques) to a sensible depth, and hand-make
+the few that matter. Lighting is painted into the art, so neighbouring views can disagree;
+taking the most head-on view mostly hides it.
+
+**For anything you hold, convert the voxels to an ordinary model.** The hand systems (grip
+frames, per-prop hand poses via `VRHANDPOSE`, reach) all expect models. Each item gets a grip
+point: a first guess from its shape (held along the long axis), then corrected in fit mode.
+
+**Built in memory at map load**, from the player's own files, and never saved. Carving a few
+small pictures takes milliseconds, so this stays inside §0's rule against writing game data to
+disk. It is the alternative to the baked cache §16 says would need a deliberate decision.
+
+**First tests:** the snake statue (several views, a shape you would notice going wrong), then a
+key (the simplest held item, proving grip and hand pose).
+
+---
+
+## 24. Damaged rooms, not broken houses
+
+Status: `idea`. Owner's, 2026-10-19.
+
+**The idea.** Combat that marks the manor without opening it up. Realms has only a few guns
+(pistol, shotgun, blunderbuss); the rest is magic and melee. So the rooms can take real damage
+and the house still stays the house.
+
+**What UZDXREMA already has** (mid-September commits): a surface damage atlas that keeps marks
+on walls, debris that stays, particles that collide with the level, and lit smoke.
+
+**The ideas:**
+
+- **Material-aware hits.** A small table sorting Realms' wall textures into plaster, wood, stone,
+  glass and fabric. Plaster cracks and puffs dust; wood splinters; stone chips; glass stars; a
+  curtain tears.
+- **Each weapon leaves its own mark.** The pistol a neat hole, the shotgun a spray of pocks, the
+  blunderbuss a ragged crater with scorching. Magic leaves something non-physical: frost, soot, a
+  glowing burn that fades.
+- **Melee scars**, scaled by swing speed from the hand ring.
+- **Furniture takes damage**: props knocked over, a chair splintering, a vase in pieces.
+- **No structural damage.** Surfaces are marked, never opened, so the original's routes stay
+  intact.
+
+**The care it needs, per §13.** Some Realms walls react to being shot: opcode `0x1a` fires when an
+attack hits a wall, and `0x2e` is scripted breakage of a wall texture. Decorative damage must
+never hide or replace those; a wall's own scripted reaction comes first. Lights are game state
+too: a destructible lamp must stay out of the way of the original's scripted light changes.
+
+---
+
+## 25. Sprite enemies that hit like solid things
+
+Status: `idea`. Owner's, 2026-10-19.
+
+**Fixed.** Enemies stay sprites; that is the game's look.
+
+**Physical anyway.** Most of what makes a fight feel physical does not depend on a 3D model:
+
+- **location-based damage**, already in the engine, so high and low hits can differ;
+- **visible reactions**: the affect engine's flinch, stagger and knockdown tilt, drop and shake
+  the sprite as it is drawn, with no model needed;
+- **grabbing and shoving** work on the actor, not the picture, so a sprite can be held, pushed
+  into a wall, or hit by a thrown object;
+- **melee from real swing speed**, so a push and a hard swing do different things.
+
+**Making flat look less flat:**
+
+- turn sprites toward the player's **head position**, not the view direction, so leaning round
+  one does not reveal cardboard;
+- keep enemies in the dark, as Realms already does;
+- do not voxelise photographed characters (§16).
+
+**Explored and parked: giving a sprite bones.** Three levels were discussed: bending the whole
+card (squash, stretch, a bulge where a punch lands); a paper ragdoll cut from the death frame; a
+fully boned sprite on a 2D skeleton. The engine's bone posing could drive any of them. The owner's
+interest was in finding ways to make 2.5D monsters work, not in one of these specifically.
+
+---
+
+## 26. Mods: written for the engine, with a small Realms interface
+
+Status: `idea`. Owner's question, 2026-10-19.
+
+**Engine mods work on Realms as they are.** REMAROTH turns the original into ordinary engine
+things: sectors, walls, polyobject doors, and actors (every prop is a `LoaderProp`). Hands,
+physics, the body, lighting and weather written for the engine work in Doom and in Realms alike,
+as long as they do not assume Doom's own monsters or items.
+
+**Realms-aware mods need a small script interface**, because:
+
+- mods key things by class, and every Realms prop is the same class, so `MASSDEF` cannot tell a
+  candlestick from a statue;
+- Realms' own state (which item this is, what you carry, what a story flag says) is not visible
+  to scripts.
+
+The interface would let a mod ask what a prop is in Realms terms, get its weight and picture, ask
+what the player carries, and report that something was used.
+
+**The rule that keeps it safe, per §13:** a mod may change how things are reached, held and seen.
+Anything that changes game state (an item taken, a flag set, a script fired) goes through
+REMAROTH's Realms core, never around it.
+
+---
+
+## 27. The inventory as a shelf
 
 *(idea; owner, 2026-12-04)*
 
-A smaller step than the coat: keep the original's inventory exactly as it is, but show it in 3D, each
-item a model standing in its cell, taken by hand like something off a shelf. It needs an item model
-for every item (see the next entry) and nothing else new. It could be the first version of the coat's
+A smaller step than the coat of §15: keep the original's inventory exactly as it is, but show it in 3D,
+each item a model standing in its cell, taken by hand like something off a shelf. It needs an item
+model for every item (§23, §28) and nothing else new. It could be the first version of the coat's
 lining.
 
+On the coat itself (owner, same day): he will find a trenchcoat-wearing body so the coat can open;
+until then the RS Avatar body can stand in for the Doom marine (§15 says what the fork lacks for it).
+
 ---
 
-## 22. Meshes and voxels: where the item and prop models stand
+## 28. Meshes and voxels: where the models stand, December 2026
 
 *(owner, 2026-12-04)*
 
 Mesh generation for the items was running (`tools/img3d`) and the results were poor. Voxels were tried
-for small things (doorknobs, light switches) and nothing looked acceptable. Open question, not a plan.
-The owner's line: anything in the world may be meshed or voxelled where it matters; **the enemies stay
-as they are for now.**
+for small things (doorknobs, light switches; §19, §23) and nothing looked acceptable. An open question,
+not a plan. The owner's line: anything in the world may be meshed or voxelled where it matters; **the
+enemies stay as they are for now.** He still wants detailed interaction systems in the end; the
+`baseline` branch keeps them as layers to bring back (`docs/VR_BASELINE.md`).
 
 ---
 
