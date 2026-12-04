@@ -111,18 +111,124 @@ def study_ch2(v):
     v.stand(-1338, -2528, 0)
     v.wait(40)
 
+def mas3_down(v):
+    v.use_object(28, 0, "ch2 MAS3: the Orb (#1)", at=(1720, 950, 256))
+    v.inventory()
+    v.use_point((1000, 1184, 128), (892, 1184, -1100), "ch2 MAS3: the Orb door (#4), the Orb selected", after=20)
+    v.note("ch2 MAS3: the door's sequence (120 + 100 tics)")
+    v.wait(240)
+    v.shot("mas3_orb_door")
+    v.inventory()
+    v.note("ch2 MAS3: placed on #15's sector (s118): MAUSO1EA")
+    v.stand(1598, 2364, 0)
+    v.wait(40)
+
+def mausoleum_1(v):
+    v.note("ch2 MAUSO1EA: arrived from MAS3; placed on #53's sector (s189): MAS4")
+    v.wait(20)
+    v.shot("mea_arrival")
+    v.stand(-2378, 3980, 0)
+    v.wait(40)
+
+def mas4(v):
+    v.use_object(240, 0, "ch2 MAS4: the store-room lever (#3)", at=(-2558, 2170, 0), after=40)
+    v.use_object(133, 0, "ch2 MAS4: Key i22 (#7)", at=(-2118, 1156, 384), hold=30)
+    v.shot("mas4_key")
+    v.inventory()
+    v.note("ch2 MAS4: placed on #10's sector (s252): MAUSO1EA")
+    v.stand(-1945, 3980, 0)
+    v.wait(40)
+
+def mausoleum_2(v):
+    v.note("ch2 MAUSO1EA: back from MAS4; the Key i22 selected")
+    v.wait(20)
+    v.select(22)
+    v.use_object(76, 0, "ch2 MAUSO1EA: the lock lever (#76), Key i22 selected", at=(1919, 8223, 448), after=20)
+    v.note("ch2 MAUSO1EA: s193 opens (108 tics)")
+    v.wait(130)
+    v.shot("mea_lock_lever")
+    for x, y, rec in ((2489, 8088, 40), (2511, 7508, 44), (2511, 6853, 46)):
+        v.note(f"ch2 MAUSO1EA: the walkway, #{rec}")
+        v.stand(x, y, 256)
+        v.wait(50)
+    v.note("ch2 MAUSO1EA: placed on #65's sector (s400): MAUSO1EB")
+    v.stand(2544, 6130, 256)
+    v.wait(40)
+
+def temple(v):
+    v.note("ch2 MAUSO1EB: arrived")
+    v.wait(20)
+    v.use_object(109, 0, "ch2 MAUSO1EB: the altar (#21): act174's choice", at=(4576, 2576, 384), after=30)
+    v.at("roth_ui_dump", 3)
+    v.shot("meb_choice")
+    v.note("ch2 MAUSO1EB: the first row: Take the artefact")
+    v.at("roth_ui_choice 0", 60)
+    v.at("roth_ui_dump", 3)
+    v.inventory()
+    v.shot("meb_taken")
+    v.note("ch2 MAUSO1EB: placed on #7's sector (s277): MAUSO1EA")
+    v.stand(2495, 6773, 0)
+    v.wait(40)
+
+def mausoleum_3(v):
+    v.note("ch2 MAUSO1EA: back from MAUSO1EB; placed on #61's sector (s103): AELF")
+    v.wait(20)
+    v.stand(1504, 9856, 0)
+    v.wait(40)
+
+def aelf(v):
+    v.note("ch2 AELF: arrived; placed in s467 (#3: Florentine's trap, the Shrive carried)")
+    v.wait(20)
+    v.stand(920, 10461, 0)
+    v.wait(80)
+    v.at("roth_ui_dump", 3)
+    v.shot("aelf_trap")
+    v.note("ch2 AELF: the Shrive selected")
+    v.select(14)
+    v.use_point((-224, 11760, 0), (-224, 11844, -1500), "ch2 AELF: Aelf's door (#80), the Shrive selected", after=100)
+    v.shot("aelf_door")
+    v.inventory()
+    v.note("ch2 AELF: placed in s328 (#2: Aelf, flag 82)")
+    v.stand(-1216, 17912, 0)
+    v.wait(100)
+    v.at("roth_ui_dump", 3)
+    v.shot("aelf_aelf")
+    v.note("ch2 AELF: placed on #17's sector (s459): MAUSO1EA")
+    v.stand(1504, 9712, 0)
+    v.wait(40)
+
+def mausoleum_4(v):
+    v.note("ch2 MAUSO1EA: back from AELF; placed on #51's sector (s222): MAS3")
+    v.wait(20)
+    v.stand(1728, 2432, 0)
+    v.wait(40)
+
+def mas3_up(v):
+    v.note("ch2 MAS3: back; placed on #13's sector (s131): the STUDY1 stair")
+    v.wait(20)
+    v.stand(-1211, -2528, 0)
+    v.wait(40)
+
+def study_card3(v):
+    v.note("ch2 STUDY1: back on the stair")
+    v.wait(20)
+    v.use_point((-306, -760, 0), (-306, -640, 520), "ch2 STUDY1: the bookcase from the stair side (#75): card 3", after=80)
+    v.at("roth_ui_dump", 3)
+    v.shot("card3")
+    v.inventory()
+    v.quit()
+
 def house():
     name = "play_house"
-    a = Visit(name, "STUDY1", 1)
-    chapter1(a)
-    study_ch2(a)
-    b = Visit(name, "MAS3", 1)
-    b.note("arrived in MAS3")
-    b.wait(20)
-    b.shot("mas3_arrival")
-    b.inventory()
-    b.quit()
-    write(name, "THE HOUSE: chapters 1 and 2 by script (as far as it is written)", [a, b])
+    plan = [("STUDY1", 1, lambda v: (chapter1(v), study_ch2(v))), ("MAS3", 1, mas3_down), ("MAUSO1EA", 1, mausoleum_1),
+            ("MAS4", 1, mas4), ("MAUSO1EA", 2, mausoleum_2), ("MAUSO1EB", 1, temple), ("MAUSO1EA", 3, mausoleum_3),
+            ("AELF", 1, aelf), ("MAUSO1EA", 4, mausoleum_4), ("MAS3", 2, mas3_up), ("STUDY1", 2, study_card3)]
+    visits = []
+    for m, n, steps in plan:
+        v = Visit(name, m, n)
+        steps(v)
+        visits.append(v)
+    write(name, "THE HOUSE: chapters 1 and 2 by script, from the map's start to card 3", visits)
 
 if __name__ == "__main__":
     house()
