@@ -493,6 +493,47 @@ opened because you clicked it in 1996. The input changes; what the game does abo
 
 ---
 
+## 20. The trenchcoat as the inventory
+
+*(idea; owner, 2026-12-04)*
+
+**What Realms does.** One flat inventory panel, opened with a key, with a cell for each item.
+
+**The idea.** Adam wears a trenchcoat. Open it and the body becomes a kind of triptych: the two coat
+linings and the body between them, with items stored inside the coat and on the body. The owner will
+find a trenchcoat-wearing body model. Until then the RS Avatar body can stand in for the Doom marine.
+
+**What it would cost.** A body with a coat that opens (a rig, or two hinged panels to start), slots on
+the linings mapped to the original's inventory cells, and the hands' panel pointer working on a curved
+or angled surface instead of one plane.
+
+**Careful of.** The inventory's rules stay the original's: what a cell holds, what selecting, combining
+and examining do. The coat is a new place to show the same cells.
+
+---
+
+## 21. The inventory as a shelf
+
+*(idea; owner, 2026-12-04)*
+
+A smaller step than the coat: keep the original's inventory exactly as it is, but show it in 3D, each
+item a model standing in its cell, taken by hand like something off a shelf. It needs an item model
+for every item (see the next entry) and nothing else new. It could be the first version of the coat's
+lining.
+
+---
+
+## 22. Meshes and voxels: where the item and prop models stand
+
+*(owner, 2026-12-04)*
+
+Mesh generation for the items was running (`tools/img3d`) and the results were poor. Voxels were tried
+for small things (doorknobs, light switches) and nothing looked acceptable. Open question, not a plan.
+The owner's line: anything in the world may be meshed or voxelled where it matters; **the enemies stay
+as they are for now.**
+
+---
+
 ## How to add to this
 
 One heading per idea. Say what Realms does, what we do, why theirs might be better, and what it would

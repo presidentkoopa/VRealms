@@ -16,6 +16,7 @@ Start a session by reading the newest `HANDOFF_*.md` at the repo root (today `HA
 - The owner's `doomxr.ini` is shared with his hands build: never set or write archived settings from the engine or from tests.
 - Never use screen control (computer use) on the owner's PC. Test through the REMAROTH bridge's hidden desktop.
 - Never use `git stash`: all worktrees share one stash list.
+- **Branch `baseline` (owner, 2026-12-04): the hands do only the original's use, examine and inventory; every other hand system is a layer switched off (`roth_vr_carry`, `roth_vr_gestures`), brought back one at a time on the owner's word. Read `docs/VR_BASELINE.md`. The enemies are not to be altered for now.**
 - Branch `lane/gamelayer` (the working branch). `main` (owner, 2026-11-24) is moved up to it at each milestone. Do not create other branches unless the owner asks.
 
 ## Where things live (tidied 2026-12-03)

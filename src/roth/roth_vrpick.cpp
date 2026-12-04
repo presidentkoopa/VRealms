@@ -176,6 +176,17 @@ CVAR(Bool, roth_vrpick_debug, false, 0)   // a line per change of what each hand
 // STICKY GRAB (owner in the headset, 2026-12-03: "im always dropping things"): squeeze once to take an item, it stays
 // in the hand with the grip open; squeeze again and let go to drop, throw or put it over the shoulder. Not saved.
 CVAR(Bool, roth_vr_sticky_grab, true, 0)
+// THE BASELINE (branch `baseline`, 2026-12-04; docs/VR_BASELINE.md). The hands do three things: the grip is the
+// original's use (a pickup goes to the inventory, as the original's does), the trigger its examine, Y the inventory.
+// Everything past that is a LAYER with its own switch, off here, to be turned on one at a time and kept or cut in the
+// headset. None is saved; each can be typed in the console in play.
+//   roth_vr_carry     an item squeezed into the hand, let go, dropped, thrown, stowed over the shoulder
+//   roth_vr_gestures  the world by gesture: pulls, twists, door handles, the press, the sit, the drink, the punch, the knock
+//   roth_vr_point     ON: with nothing in the hand's 0.3 m reach, a straight index points -- the grip uses and the trigger
+//                     examines what it points at, as far as the original's cursor reaches
+CVAR(Bool, roth_vr_carry, false, 0)
+CVAR(Bool, roth_vr_gestures, false, 0)
+CVAR(Bool, roth_vr_point, true, 0)
 
 namespace roth
 {
@@ -629,10 +640,11 @@ void AfterPickup(int role, int weapon0, bool mainFree)
 	gItemId = inv->Slot(slot).id;
 	const bool squeezed = P.hand[role].gripClosed;
 	const bool flying = InterfaceFlyingTo(role);
-	if (squeezed) gL2[role].BeginPickup();
+	if (squeezed && roth_vr_carry) gL2[role].BeginPickup();
 	Printf("[roth_vrpick] PICKUP: the original gave item %d and selected it (give_item); %s the %s hand%s\n", item,
 		flying ? "it flies to" : "no fly-in (the give had no picture to fly) -- straight into", RoleName(role),
-		squeezed ? ", and stays in it while the grip is closed: HOLDING" : ": the grip is open, it is carried in that hand");
+		!roth_vr_carry ? ": in the inventory, selected, as the original leaves it (baseline: no hold)"
+		: squeezed ? ", and stays in it while the grip is closed: HOLDING" : ": the grip is open, it is carried in that hand");
 	if (!flying) VRPickPickupLanded(role);
 }
 
@@ -702,7 +714,8 @@ bool DoUse(int role, const Pick &p, const CursorClass &c, AActor *pmo, const cha
 	if (!c.CanUse()) { ExplainSurfaceBox(p); Refused(role, how); return false; }
 	// THE ITEM OF THE HAND THAT MAKES THE USE (1.1): the hand the selected item is in (L2, ItemHandRole) uses with it
 	// selected; the other with nothing selected (roth_handuse.h).
-	const bool itemHand = role == ItemHandRole();
+	// BASELINE (no carry layer): the original has one cursor and one selected item, so either hand's use carries it.
+	const bool itemHand = !roth_vr_carry || role == ItemHandRole();
 	Inventory *inv = InterfaceInventory();
 	const int before = RightHandItem(inv);
 	const int fly0 = InterfaceFlyCount(), weapon0 = VRWeaponsHeldItem();
@@ -1058,7 +1071,7 @@ bool PickupGrip(int role, HandState &h, AActor *pmo)
 		gItemRole = role;
 		gItemSlot = inv->RightHand();
 		gItemId = gItemSlot >= 0 ? inv->Slot(gItemSlot).id : 0;
-		if (h.gripClosed) gL2[role].BeginPickup();
+		if (h.gripClosed && roth_vr_carry) gL2[role].BeginPickup();
 		Printf("[roth_vrpick] %s hand TAKES loose item %d %s: selected by the original's calls (right hand slot %d)\n", RoleName(role), item,
 			ranged ? "from range (it flies in)" : "in reach", inv->RightHand());
 		if (ranged) InterfaceFlyItemToHand(role, item, from, drawn != nullptr ? Img3dWornMetres(drawn) : 0.0, yaw);   // lands: VRPickPickupLanded
@@ -1107,9 +1120,20 @@ bool ReachProbe(int role, const HandState &h, AActor *pmo, Pick &p, CursorClass 
 {
 	DVector3 o, f, r, u;
 	if (pmo == nullptr || !h.valid || !VRHandPose_MapFrame(role, o, f, r, u)) return false;
-	if (!RulesPick(h.palm, f, p, kReachM * UPM())) return false;
-	c = ClassifyPick(p, pmo, BodyDepth(pmo, p));
-	return true;
+	if (RulesPick(h.palm, f, p, kReachM * UPM()))
+	{
+		c = ClassifyPick(p, pmo, BodyDepth(pmo, p));
+		return true;
+	}
+	// THE POINT (baseline, roth_vr_point): nothing in reach, the index straight and no weapon in the hand -- the first
+	// thing along the finger, as far as the original's cursor reaches (RulesPick's default range, the examine band's
+	// edge; the use and examine gates on its classification are the original's own, L1).
+	if (roth_vr_point && h.pointing && h.haveRay && !HandHoldsWeapon(role) && RulesPick(h.tip, h.dir, p))
+	{
+		c = ClassifyPick(p, pmo, BodyDepth(pmo, p));
+		return true;
+	}
+	return false;
 }
 
 int GripUse(int role, HandState &h, AActor *pmo, bool haveRay)
@@ -1146,7 +1170,7 @@ struct PickerClaims : hands::Claims
 		supporting = role == VR_OFFHAND;
 		return VRWeaponsGripTaken(role);
 	}
-	bool Gesture() override { return WorldHandsGripTaken(role); }              // a pull, a twist (roth_worldhands.h)
+	bool Gesture() override { return roth_vr_gestures && WorldHandsGripTaken(role); }              // a pull, a twist (roth_worldhands.h)
 	int Use() override { return GripUse(role, h, pmo, haveRay); }
 };
 
@@ -1179,7 +1203,15 @@ Step2 L2Tick(int role, HandState &h, AActor *pmo, bool haveRay, bool gripEdge, b
 	f.itemCarried = role == ItemHandRole() && SelectedItem() > 0 && !f.weaponInHand;
 	f.sticky = roth_vr_sticky_grab;
 	PickerClaims claims(role, h, pmo, haveRay);
-	const hands::Step st = L.Tick(f, claims);
+	hands::Step st = L.Tick(f, claims);
+	if (!roth_vr_carry)
+	{
+		// BASELINE: nothing is held in a hand but a weapon. A squeeze on nothing is nothing; nothing is let go, dropped
+		// or stowed. The selected item stays selected until the inventory changes it, as in the original.
+		if (L.itemHeld) L.Drop();
+		st.tookHold = false;
+		st.holdEnded = false;
+	}
 	gHoldEnded[role] = st.holdEnded;
 	if (st.holdEnded)
 	{
@@ -1978,8 +2010,8 @@ void VRPickTick(FLevelLocals *level, bool modal)
 	// THE GLOW, after both hands have their targets (see THE DRAWING in the header).
 	GlowTick(level, pmo, !stand && panel == HANDPANEL_NONE && !dialogueOwns);
 	// THE GESTURES (roth_gestures.h), after both hands, while the hands work the world.
-	GesturesTick(level, !stand && panel == HANDPANEL_NONE && !dialogueOwns);
-	WorldHandsTick(level, !stand && panel == HANDPANEL_NONE && !dialogueOwns);   // chapter 2's world by hand (roth_worldhands.h)
+	GesturesTick(level, roth_vr_gestures && !stand && panel == HANDPANEL_NONE && !dialogueOwns);
+	WorldHandsTick(level, roth_vr_gestures && !stand && panel == HANDPANEL_NONE && !dialogueOwns);   // chapter 2's world by hand (roth_worldhands.h)
 	// CHAPTER 2'S WEAPONS (roth_vrweapons.h): the worn Shield, the Shotgun's second hand, the body slots.
 	VRWeaponsTick(level, !stand && panel == HANDPANEL_NONE && !dialogueOwns);
 	// L2's end of the tic: the stows (after the world hands' release had its say).
