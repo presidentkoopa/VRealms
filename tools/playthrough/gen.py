@@ -143,10 +143,26 @@ def mausoleum_2(v):
     v.note("ch2 MAUSO1EA: back from MAS4; the Key i22 selected")
     v.wait(20)
     v.select(22)
-    v.use_object(76, 0, "ch2 MAUSO1EA: the lock lever (#76), Key i22 selected", at=(1919, 8223, 448), after=20)
+    v.use_point((1880, 8272, 384), (1968, 8272, -1710), "ch2 MAUSO1EA: the lock lever (#76, object 76/0), Key i22 selected", after=20)
     v.note("ch2 MAUSO1EA: s193 opens (108 tics)")
     v.wait(130)
     v.shot("mea_lock_lever")
+    v.note("ch2 MAUSO1EA: placed on #57's sector (s307): MAS7, for the throne's flag 62")
+    v.stand(-1152, 8576, 0)
+    v.wait(40)
+
+def throne(v):
+    v.note("ch2 MAS7: arrived")
+    v.wait(20)
+    v.use_point((-3823, 6205, 320), (-3745, 6127, -1278), "ch2 MAS7: the throne's seat (#7, the floor of s193): flag 62", after=60)
+    v.shot("mas7_throne")
+    v.note("ch2 MAS7: placed on #3's sector (s239): MAUSO1EA")
+    v.stand(-928, 8576, 0)
+    v.wait(40)
+
+def mausoleum_walkway(v):
+    v.note("ch2 MAUSO1EA: back from MAS7")
+    v.wait(20)
     for x, y, rec in ((2489, 8088, 40), (2511, 7508, 44), (2511, 6853, 46)):
         v.note(f"ch2 MAUSO1EA: the walkway, #{rec}")
         v.stand(x, y, 256)
@@ -221,8 +237,9 @@ def study_card3(v):
 def house():
     name = "play_house"
     plan = [("STUDY1", 1, lambda v: (chapter1(v), study_ch2(v))), ("MAS3", 1, mas3_down), ("MAUSO1EA", 1, mausoleum_1),
-            ("MAS4", 1, mas4), ("MAUSO1EA", 2, mausoleum_2), ("MAUSO1EB", 1, temple), ("MAUSO1EA", 3, mausoleum_3),
-            ("AELF", 1, aelf), ("MAUSO1EA", 4, mausoleum_4), ("MAS3", 2, mas3_up), ("STUDY1", 2, study_card3)]
+            ("MAS4", 1, mas4), ("MAUSO1EA", 2, mausoleum_2), ("MAS7", 1, throne), ("MAUSO1EA", 3, mausoleum_walkway),
+            ("MAUSO1EB", 1, temple), ("MAUSO1EA", 4, mausoleum_3), ("AELF", 1, aelf), ("MAUSO1EA", 5, mausoleum_4),
+            ("MAS3", 2, mas3_up), ("STUDY1", 2, study_card3)]
     visits = []
     for m, n, steps in plan:
         v = Visit(name, m, n)
