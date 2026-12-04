@@ -72,6 +72,10 @@ AActor *FindObjectActor(int rothSector, int rothIndex);
 // test it rather than treating it as a fault.
 bool ObjectForActor(const AActor *mo, int &rothSector, int &rothIndex);
 
+// AActor::OnDestroy calls this for every actor: a destroyed actor leaves the object tables at once (its address
+// will be another actor's). See roth_objects.cpp.
+void ObjectActorGone(const AActor *mo);
+
 // Replace both indexes with `current`: ((sector, index), actor) for every
 // object that has an actor now. For the actor rules, whose list edits move
 // records (roth_actors_engine.cpp).

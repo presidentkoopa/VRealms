@@ -72,6 +72,7 @@
 #include "shadowinlines.h"
 #include "teaminfo.h"
 #include "thingdef.h"
+#include "roth/roth_objects.h"   // ObjectActorGone: a destroyed actor leaves the Realms object tables
 
 #include <QzDoom/VrCommon.h>
 
@@ -6072,6 +6073,9 @@ void AActor::CallDeactivate(AActor *activator)
 
 void AActor::OnDestroy ()
 {
+	// REMAROTH: the Realms object tables are keyed by this actor's address; its rows go before the address is reused.
+	roth::ObjectActorGone(this);
+
 	// If the Actor is leaving behind a premorph Actor, make sure it gets cleaned up as
 	// well so it's not stuck in the map.
 	if (alternative != nullptr && !(flags & MF_UNMORPHED))

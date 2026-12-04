@@ -1403,6 +1403,24 @@ void RekeyObjectActors(const std::vector<std::pair<std::pair<int, int>, AActor *
 // through the same sum the spawn did.
 static std::map<const AActor *, double> gActorYawOffset;
 
+// AN ACTOR IS BEING DESTROYED (AActor::OnDestroy, p_mobj.cpp). Its rows leave all three tables NOW. They are keyed by
+// the actor's address, and nothing took a row out when one actor was destroyed (only a whole rebuild did), so the next
+// actor the engine allocated at that address WAS the dead object to ObjectForActor. Seen on the owner's PC, 2026-12-04
+// (log-play_house.txt): the Mask 401/0 taken ("destroyed on use"), and 250 tics later the item model drawn in the
+// hand answered as object 401/0 -- a touch of the palm "used" it and the original gave the Mask a second time.
+void ObjectActorGone(const AActor *mo)
+{
+	if (mo == nullptr || gActorObjects.empty()) { if (mo != nullptr) gActorYawOffset.erase(mo); return; }
+	auto it = gActorObjects.find(mo);
+	if (it != gActorObjects.end())
+	{
+		auto fwd = gObjectActors.find(it->second);
+		if (fwd != gObjectActors.end() && fwd->second == mo) gObjectActors.erase(fwd);
+		gActorObjects.erase(it);
+	}
+	gActorYawOffset.erase(mo);
+}
+
 double ObjectActorYaw(const AActor *mo, uint8_t rotation)
 {
 	double deg = ObjectYaw(rotation);
