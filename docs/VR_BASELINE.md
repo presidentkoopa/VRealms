@@ -49,6 +49,9 @@ Verified, on the owner's PC through the bridge:
   - the off hand's use carries the selected item (`off hand (right side) ... with the right-hand item 51 -> acted`).
 - Engine-free: `tools/handstate_test` 3024 passed, 0 failed.
 
+- **Chapters 1 and 2 play by script to card 3** on these hands (`play_house.cfg`, bridge fb121; the gates, the limits of
+  that run and the four bugs it found are in `HANDOFF_BASELINE_2026-12-04.md`).
+
 Not seen: the headset. Feel, the glow's visibility, and whether pointing with no beam reads well are the owner's to judge.
 
 ## What comes next, in order
