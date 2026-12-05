@@ -93,9 +93,13 @@ struct MoveTables
 // A door in the door pool (0x8b3f8, stride 0x1f6): the sector it was spawned for (its record's
 // first word) and its leaf as the collision clips it, the four points at *(rec+0x2e)+0x82
 // (stride 0x10, x at +0, y at +4) in the original's map space.
+// A door record of the original's pool (roth_doors: doors.c's record at 0x8b3f8), as the collision reads it: its
+// sector keys +0 and +0x10 (find_door_by_sector matches either, doors.c:56-80) and its leaf's four rotated corners
+// (the +0x82 array rotate_quad writes, doors.c:183-217), in pool order.
 struct MoveDoor
 {
-	uint16_t sector = 0;
+	uint16_t sector = 0;     // record +0: the door's own sector
+	uint16_t sectorB = 0;    // record +0x10: the room it opens from
 	int16_t  x[4] = {}, y[4] = {};
 };
 

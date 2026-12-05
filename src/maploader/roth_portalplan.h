@@ -320,8 +320,8 @@ inline int DoorReaching(const roth::Map &rm, int face, int sa, int sb)
 			rm.vertices[f.vertex2].x, rm.vertices[f.vertex2].y) > reach + 1.) continue;
 		// The disc is only the quick test. What decides is the real sweep: the
 		// leaf is the door sector's quad, turned about the hinge through the
-		// quarter turn the port gives it (roth_runtime.cpp SwingDoor:
-		// EV_OpenPolyDoor, +90 degrees, about vertex1 of the hinge face). A
+		// quarter turn a door makes (roth_doors: the angle byte clamped to
+		// +/-0x40, rotate_quad), here about vertex1 of the hinge face. A
 		// face is reached only if some position of the leaf properly crosses
 		// it; lying along it, or sweeping past in front of it, is not crossing
 		// it. CHURCH1 is the map that needs the difference: the niche of a

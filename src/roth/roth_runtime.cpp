@@ -44,6 +44,7 @@
 #include "roth_movie.h"       // the GDV player: movies the flow asks for
 #include "roth_lightramp.h"   // the 0x1d ramp and the light byte add
 #include "roth_playermove_engine.h"   // PlayerMoveOriginalPose (roth_aim)
+#include "roth_doors.h"             // the original's doors: the pool, the swing, the freeze (VR_DESIGN.md §18 step 1)
 #include "roth_actors_engine.h"   // objects, creatures, bullets, player damage (roth_actors.h)
 #include "roth_cursor.h"          // classify_cursor_target_object, engine-free (tools/click_test)
 #include "p_maputl.h"             // FBlockLinesIterator, P_PointOnLineSide
@@ -629,17 +630,6 @@ struct Runtime
 	std::map<int, int> doorLeafSide;
 	// Engine sidedef of a broad leaf side -> the Realms face on the room's side.
 	std::map<int, int> doorLeafRoomFace;
-	// Polyobject tag -> what decides the swing (RegisterDoorSwing).
-	struct DoorSwing
-	{
-		int marker = 0xFFFE;
-		int secC1 = -1, secC3 = -1;
-		// the swing's speed, degrees a 35 Hz tic, as SwingDoor last started it (the original keeps it in the door
-		// record's +0x0c for the whole life of the swing; toggle_door_open_state's close runs at it)
-		double speedDegPerTic = 2.8125;
-		DVector2 v1 = { 0., 0. }, v2 = { 0., 0. };
-	};
-	std::map<int, DoorSwing> doorSwing;
 	// Realms face -> engine sidedef, so a trigger's face can be found from a side.
 	std::map<int, int> faceToSide;
 	std::map<int, int> sideToFace;                 // and back again
@@ -906,270 +896,264 @@ void SyncDisabled(Command *c) { c->disabled = (c->modifier & 0x08) != 0; }
 
 //==========================================================================
 //
-// cmd_open_door -- raw_commands.c:4053, and the swing itself from doors.c
+// THE ORIGINAL'S DOORS (VR_DESIGN.md §18 step 1, §8.8, §17.3).
 //
-// The original resolves the key to a FACE, then registers a swing. What the
-// record's operands actually mean was read out of the door tick rather than
-// assumed, and two of them are NOT what this repo previously believed:
+// roth_doors (roth_doors.h, its checklist D1-D21) is ROTH.C's door subsystem run on the original's own memory: the
+// door pool at 0x8b3f8, the swing, the dwell, the freeze box, the partner leaf, the sounds. It is the authority. The
+// engine's polyobject leaf is only its display (SyncDoorLeaves): it is turned to the record's angle byte every tic and
+// never decides anything, and the player's collision reads the pool's own rotated corners (RealmsDoorPoolEntry).
 //
-//   +0x0a x +0x07   the open DWELL -- how long it stays open before closing
-//                   (doors.c:1049-1055 counts word[rec+8] down to it)
-//   +0x07           the SPEED multiplier for the angle step (it lands in the
-//                   DOOR record's +0x0c, which doors.c:1042 reads)
-//   +0x0c           the sound while it OPENS (edi -> [0x8b3cc], doors.c:806,
-//                   628-634)
-//   +0x0e / +0x10   the sound while it CLOSES and the sound when it has SHUT
-//                   (doors.c:1057-1063, 1142-1145). All three are stored plus
-//                   one, 0 for silence, and are played by roth_sound.
+// What the door code reads through FS is the movement port's geometry image and through GS its vertex image
+// (PlayerMoveDoorWorld), so a door's +0x16 "a door is here" bit is written into the same bytes the collision reads.
 //
-// The arc is a FIXED 90 degrees: the angle byte is clamped to +/-0x40
-// (doors.c:1082, 1108) and the table it drives is 256 steps to a turn.
+// The original does not save the pool: every map load runs init_door_pool (map_load.c:424), so after a load every
+// door is shut. BeginLevel does the same.
 //
 //==========================================================================
 
-// Defined just below; OpenDoor resolves the target and hands off to it.
-int SwingDoor(int tag, int speedMul, int dwellTicks, int fromSector = -1);
+DoorSystem g_doors;
+bool g_doorsLive = false;          // attached to a level's geometry (BeginLevel .. EndLevel)
+
+// The door record (a swinging record or a sliding slot) whose bytes hold `a`, 0 for none.
+uint32_t DoorRecordHolding(uint32_t a)
+{
+	const uint32_t p0 = DoorSystem::Addr(DoorSystem::POOL), s0 = DoorSystem::Addr(DoorSystem::SPOOL);
+	if (a >= p0 && a < p0 + 6 * DoorSystem::STRIDE) return p0 + (a - p0) / DoorSystem::STRIDE * DoorSystem::STRIDE;
+	if (a >= s0 && a < s0 + 6 * DoorSystem::SSTRIDE) return s0 + (a - s0) / DoorSystem::SSTRIDE * DoorSystem::SSTRIDE;
+	return 0;
+}
+
+// A record's door sector (its word +0, the sector's offset in the geometry image: alloc_door_record doors.c:620,
+// alloc_secondary_door_slot :661) as the engine's sector index; -1 when it names none.
+int DoorRecordSector(uint32_t rec)
+{
+	return rec != 0 ? PlayerMoveSectorIndexOf(g_doors.RW(rec)) : -1;
+}
+
+// The swinging record for Realms door sector `rothSector` (record +0 == the sector's offset), 0 for none.
+uint32_t DoorRecordOfSector(int rothSector)
+{
+	if (!g_doorsLive || rothSector < 0) return 0;
+	const uint16_t off = PlayerMoveSectorOffsetOf(rothSector);
+	if (off == 0) return 0;
+	uint32_t rec = DoorSystem::Addr(DoorSystem::POOL);
+	for (uint32_t n = g_doors.G8(DoorSystem::COUNT); n != 0; n--, rec += DoorSystem::STRIDE)   // find_record_by_id, renderer.c:1394
+		if (g_doors.RW(rec) == off) return rec;
+	return 0;
+}
+
+// The Realms door sector a leaf polyobject was built for (RegisterDoor's map, read backwards), -1 for none.
+int DoorSectorOfTag(int polyTag)
+{
+	for (const auto &kv : g.doorTag) if (kv.second == polyTag) return kv.first;
+	return -1;
+}
+
+// A door's original map place, in its sector, as the engine's.
+void DoorToEngine(uint32_t rec, int16_t ox, int16_t oy, double &ex, double &ey)
+{
+	PlayerMoveToEngine(DoorRecordSector(rec), (double)ox, (double)oy, ex, ey);
+}
+
+// What the door code calls outside itself. The sound header is the record's sub-record `e` (x +0, y +2, sound +4,
+// id +6, flags +8, zone +9, range +0xa, volume +0x10), held in the door memory and read as it stands.
+class RuntimeDoorCallees : public DoorCallees
+{
+public:
+	void PlayWorldSoundAtPos(uint32_t e, uint32_t param) override
+	{
+		(void)param;   // play_world_sound_at_pos takes the id from the header itself (audio.c:908-914)
+		double ex = 0., ey = 0.;
+		DoorToEngine(DoorRecordHolding(e), (int16_t)g_doors.RW(e + 0), (int16_t)g_doors.RW(e + 2), ex, ey);
+		uint8_t flags = g_doors.RB(e + 8);
+		SoundDoorPlayWorldAt((int)e, (int)lround(ex), (int)lround(ey), g_doors.RW(e + 4), flags,
+			g_doors.RB(e + 9), g_doors.RW(e + 0xa), g_doors.RB(e + 0x10));
+		g_doors.WB(e + 8, flags);   // play_sound_unique writes bit 7 back into the header (audio.c:878, 891)
+	}
+	void StopSoundById(uint32_t id) override { SoundDoorStopById((uint16_t)id); }
+	void MarkSoundHandleById(uint32_t id) override { SoundDoorMarkById((uint16_t)id); }
+	void PlayEntitySound(uint32_t rec, uint32_t idMinus1, int16_t x, int16_t y) override
+	{
+		double ex = 0., ey = 0.;
+		DoorToEngine(rec, x, y, ex, ey);
+		SoundPlayEntity(idMinus1, (int)lround(ex), (int)lround(ey));
+	}
+	void DoorCallback(uint32_t target, uint32_t rec, uint32_t mode) override
+	{
+		// Only spawn's edx sets a target, and the original's two spawners pass 0 (roth_doors.h). Seeing one means
+		// the data or the port is not what was read; say so rather than call into nothing.
+		Printf(TEXTCOLOR_RED "roth_doors: door record 0x%x asks for callback 0x%x (mode %u); no retail door has one\n",
+			(unsigned)rec, (unsigned)target, (unsigned)mode);
+	}
+};
+RuntimeDoorCallees g_doorCallees;
+
+uint16_t DoorEmitterId(int emitter) { return g_doors.RW((uint32_t)emitter + 6); }
+
+// The world the door code reads, as it stands now: the geometry and vertex images and the player.
+bool DoorsRefreshWorld()
+{
+	DoorWorld &w = g_doors.world;
+	if (!PlayerMoveDoorWorld(w.fs, w.fsSize, w.gs, w.gsSize, w.playerX, w.playerY, w.playerZ, w.playerSector))
+	{
+		w = DoorWorld();
+		return false;
+	}
+	return true;
+}
+
+// A new level: init_door_pool (map_load.c:424 -> doors.c:140-181). The rest of the window is left as the last level
+// left it, as the original leaves it (its unique-id counter 0x8c0d2 runs on across maps).
+void DoorsBeginLevel()
+{
+	g_doorsLive = DoorsRefreshWorld();
+	g_doors.callees = &g_doorCallees;
+	SoundSetDoorIdReader(&DoorEmitterId);
+	if (g_doorsLive) g_doors.InitDoorPool();
+}
+
+void DoorsEndLevel()
+{
+	g_doorsLive = false;
+	g_doors.world = DoorWorld();
+}
+
+// The geometry image's own resolvers, as cmd_open_door calls them.
+//   find_raw_state_record (renderer.c:11254-11269): the mapping section at word +8, records 0xa long or 0xe when
+//   byte +1 has bit 7, and only those carry a key (+0xc).
+//   find_face_record (raw_commands.c:64-74): the face section at word +6, 0xc a face, the first whose +4 is `key`.
+uint16_t GeomFindRawStateRecord(const DoorWorld &w, uint16_t key)
+{
+	auto W = [&](uint32_t o) -> uint32_t { return o + 1 < w.fsSize ? (uint32_t)(w.fs[o] | (w.fs[o + 1] << 8)) : 0; };
+	if (w.fs == nullptr || w.fsSize < 10) return 0;
+	uint32_t rec = W(8);
+	if (rec < 2) return 0;
+	for (int32_t count = (int32_t)W(rec - 2); count > 0; count--)
+	{
+		if (rec + 0xe > w.fsSize) return 0;
+		if (w.fs[rec + 1] & 0x80)
+		{
+			if (W(rec + 0xc) == key) return (uint16_t)rec;
+			rec += 4;
+		}
+		rec += 0xa;
+	}
+	return 0;
+}
+
+uint16_t GeomFindFaceRecord(const DoorWorld &w, uint16_t key)
+{
+	auto W = [&](uint32_t o) -> uint32_t { return o + 1 < w.fsSize ? (uint32_t)(w.fs[o] | (w.fs[o + 1] << 8)) : 0; };
+	if (w.fs == nullptr || w.fsSize < 8) return 0;
+	uint32_t rec = W(6);
+	if (rec < 2) return 0;
+	for (int32_t count = (int32_t)W(rec - 2); count > 0; count--, rec += 0xc)
+	{
+		if (rec + 0xc > w.fsSize) return 0;
+		if (W(rec + 4) == key) return (uint16_t)rec;
+	}
+	return 0;
+}
+
+//==========================================================================
+//
+// cmd_open_door (raw_commands.c:4053-4089), line for line:
+//   key = word +8 != 0   find_raw_state_record(key), then find_face_record of that offset; either missing -> 0
+//   key == 0             g_active_object_secondary (the face the player just used, a geometry offset: set from the
+//                        pick's face, raw_commands.c:3047-3048), else find_face_record(g_active_object); neither -> 0
+//   register_door_swing(face, ecx = byte +7, ebx = word +0xa, edx = word +0x10 << 16 | word +0xe, edi = word +0xc)
+//   non-zero (a NEW swing) -> -1
+// The face is a ROOM face; the door is the sector behind it (spawn_door_instance reads the face's sister's sector,
+// doors.c:745-800), and the partner leaf of a double door is found and opened inside roth_doors (D10, D15).
+//
+// The port keeps the secondary as g.activeFace (a face index; every place that sets the original's secondary sets
+// both of its words from the pick, so g_active_object with no secondary does not arise here).
+//
+//==========================================================================
 
 int OpenDoor(const Command &c)
 {
-	if (g.level == nullptr) return CMD_NOTHING;
-
-	// Which faces to try. A key of 0 is NOT inert: cmd_open_door's own key==0
-	// paths go to g_active_object_secondary and then g_active_object
-	// (raw_commands.c:4045-4051), i.e. the wall the player just used. FIFTY-FIVE
-	// of the game's 116 door commands carry key == 0 (ROTH_COMMANDS.md), so
-	// without this the majority of doors would have no target at all.
-	std::vector<int> candidates;
+	if (g.level == nullptr || !g_doorsLive || !DoorsRefreshWorld()) return CMD_NOTHING;
+	const DoorWorld &w = g_doors.world;
+	uint16_t face = 0;
 	if (c.key != 0)
-		candidates = c.faces;
+	{
+		const uint16_t mapping = GeomFindRawStateRecord(w, c.key);
+		if (mapping == 0) return CMD_NOTHING;
+		face = GeomFindFaceRecord(w, mapping);
+	}
 	else if (g.activeFace >= 0)
-		candidates.push_back(g.activeFace);
+		face = PlayerMoveFaceOffset(g.activeFace);
+	if (face == 0) return CMD_NOTHING;
 
-	// THE KEY NAMES A FACE, AND THE DOOR IS THE SECTOR BEHIND IT.
-	//
-	// spawn_door_instance (doors.c:697-698) takes the door sector from the
-	// face's SISTER -- `fs:[fs:[face+8]+6]` -- and hands the face's OWN sector,
-	// `fs:[face+6]`, to setup_door_swing_geometry as the room the door is being
-	// opened from (doors.c:707, 484). That room is what an 0xFFFF hinge compares
-	// against to swing away from the opener (doors.c:525).
-	//
-	// The face's own sector is still tried second, with the sister's as the
-	// room: the load pass moves a binding off a door's own face onto its sister
-	// (map_load.c:1158-1172), and this keeps a record that names the door's own
-	// face working the same way.
-	int rothSector = -1, fromSector = -1;
-	for (int fi : candidates)
-	{
-		if (fi < 0 || fi >= (int)g.map.faces.size()) continue;
-		const int sec = g.map.faces[fi].sector;
-		const int sis = g.map.faces[fi].sister;
-		const int ss = (sis >= 0 && sis < (int)g.map.faces.size()) ? g.map.faces[sis].sector : -1;
-		if (ss >= 0 && g.doorTag.count(ss)) { rothSector = ss; fromSector = sec; break; }
-		if (sec >= 0 && g.doorTag.count(sec)) { rothSector = sec; fromSector = ss; break; }
-	}
-	if (rothSector < 0) return CMD_NOTHING;
-
-	// SPEED AND DWELL COME FROM THE SAME COMMAND FIELD, +0x07.
-	//
-	// This used to read the speed from args[3], the command record's +0x0c -- a
-	// confusion between the COMMAND record and the DOOR record. The COMMAND's
-	// byte +0x07 travels through [0x8b3c4] and lands in the DOOR record's dword
-	// +0x0c (doors.c:549), which is where the tick reads the multiplier. That it
-	// is also the field the dwell is scaled by is the clearest sign the old
-	// reading was wrong: one value cannot live at two offsets.
-	const int acted = SwingDoor(g.doorTag[rothSector], (int)c.subFlags, (int)c.aux, fromSector);
-	// The door's three sounds, each stored one higher: +0x0c while it opens,
-	// +0x0e while it closes, +0x10 when it has shut (cmd_open_door passes them
-	// as edi and the two halves of edx, raw_commands.c:4073-4076;
-	// register_door_swing, doors.c:805-807). Only a NEW swing has them.
-	if (acted == CMD_ACTED)
-		SoundDoorOpened(g.doorTag[rothSector], c.Word(0x0C), c.Word(0x0E), c.Word(0x10));
-
-	// THE OTHER HALF OF A DOUBLE DOOR opens with it. resolve_door_neighbor_sector
-	// (doors.c:308-340) walks the door's faces in slot order for the first whose
-	// far sector carries an id of 0xFFFE or above, and then that sector's faces
-	// for the first whose far side is NOT this door; spawn_door_instance
-	// (doors.c:711-733) opens the partner through that far face, so the partner
-	// counts as opened from the sector that face belongs to. A partner that is
-	// already open is left alone (doors.c:714-719), which SwingDoor's own
-	// refusal of a moving or open leaf gives for free.
-	const Sector &ds = g.map.sectors[rothSector];
-	for (int j = 0; j < (int)ds.faceCount && ds.firstFaceIndex >= 0; j++)
-	{
-		const int fi = ds.firstFaceIndex + j;
-		if (fi >= (int)g.map.faces.size()) break;
-		const int sis = g.map.faces[fi].sister;
-		if (sis < 0 || sis >= (int)g.map.faces.size()) continue;
-		const int ps = g.map.faces[sis].sector;
-		if (ps < 0 || ps >= (int)g.map.sectors.size()) continue;
-		const Sector &partner = g.map.sectors[ps];
-		if (partner.commandID < TRIGGER_INVIS) continue;      // doors.c:320, `>= 0xfffe`
-		for (int k = 0; k < (int)partner.faceCount && partner.firstFaceIndex >= 0; k++)
-		{
-			const int pf = partner.firstFaceIndex + k;
-			if (pf >= (int)g.map.faces.size()) break;
-			const int psis = g.map.faces[pf].sister;
-			if (psis < 0 || psis >= (int)g.map.faces.size()) continue;
-			const int far = g.map.faces[psis].sector;
-			if (far == rothSector) continue;
-			if (acted == CMD_ACTED && g.doorTag.count(ps))
-			{
-				// The partner is allocated by the same alloc_door_record with
-				// the same staged sound words (doors.c:628-634, 788), so it
-				// sounds as the first leaf does.
-				if (SwingDoor(g.doorTag[ps], (int)c.subFlags, (int)c.aux, far) == CMD_ACTED)
-					SoundDoorOpened(g.doorTag[ps], c.Word(0x0C), c.Word(0x0E), c.Word(0x10));
-			}
-			break;
-		}
-		break;                                                 // the first such neighbour only
-	}
-	return acted;
+	const uint32_t r = g_doors.RegisterDoorSwing(face, c.subFlags, c.aux,
+		((uint32_t)c.Word(0x10) << 16) | c.Word(0x0E), c.Word(0x0C));
+	if (roth_trigger_debug)
+		Printf("roth_doors: cmd_open_door key 0x%x face 0x%x -> %s\n", (unsigned)c.key, (unsigned)face,
+			r != 0 ? "a new swing" : "nothing new");
+	return r != 0 ? CMD_ACTED : CMD_NOTHING;
 }
 
 //==========================================================================
 //
-// The swing itself, by polyobject tag. Split out from OpenDoor so that the
-// `roth_door` console command exercises THIS code -- the real unit conversion
-// and the real arguments -- rather than a parallel copy that could drift from
-// it and quietly disagree.
-//
-// speedMul is the command's byte +0x07 and dwellTicks its word +0x0a, both RAW:
-// the conversions below are the whole point and belong in one place.
+// ToggleDoor -- a use on an OPEN leaf: the original's pick type 6 runs toggle_door_open_state on the door record
+// (input.c:1087-1098, the pick's +0x1c pool offset), no trigger, no chain. roth_doors D17 does the rest.
 //
 //==========================================================================
 
-int SwingDoor(int tag, int speedMul, int dwellTicks, int fromSector)
+int ToggleDoor(int polyTag)
 {
-	if (g.level == nullptr) return CMD_NOTHING;
-
-	// WHICH WAY, AND ABOUT WHICH END OF THE HINGE EDGE.
-	//
-	// setup_door_swing_geometry decides a "mirror" from the hinge mapping's
-	// faceID (doors.c:523-531): 0xFFFE never, 0xFFFD always, and 0xFFFF when
-	// the sector across corner c3 is the room the door is being opened from --
-	// the door that swings away from whoever opens it. Unmirrored, the pivot is
-	// vertex1 of the hinge face and the angle byte runs 0 -> +0x40
-	// (doors.c:1083-1094); mirrored, the pivot is vertex2 (`rol ebx,16`,
-	// doors.c:528, 546) and it runs 0 -> -0x40 (doors.c:1112-1123).
-	//
-	// rotate_quad turns the leaf by MINUS the angle byte (renderer.c:1562:
-	// the table index is `(-2 * angle) & 0x1ff`), and the map's x,y are the
-	// engine's x,y unchanged, so unmirrored is CLOCKWISE and mirrored is
-	// counter-clockwise. EV_OpenPolyDoor only ever turned counter-clockwise
-	// about the one spot the loader gave it, which sent 93 of the 167 retail
-	// doors the wrong way (tools/doorcheck); a negative speed turns it the
-	// other way, and DPolyDoor measures the arc by |speed|.
-	bool mirrored = false;
-	auto sw = g.doorSwing.find(tag);
-	if (sw != g.doorSwing.end())
-	{
-		const Runtime::DoorSwing &d = sw->second;
-		if (d.marker == 0xFFFD) mirrored = true;
-		else if (d.marker == 0xFFFE) mirrored = false;
-		else mirrored = (fromSector >= 0 && fromSector == d.secC3);
-
-		// An 0xFFFF door has no fixed pivot, so it is put on the right end of
-		// the hinge edge here, while the leaf is closed and at rest: at angle 0
-		// every vertex is StartSpot + OriginalPts, so moving the spot and
-		// taking the same amount off the points leaves the leaf where it is.
-		// (The loader has already put an FFFD or FFFE door on its one pivot.)
-		if (d.marker == 0xFFFF)
-		{
-			FPolyObj *po = g.level->GetPolyobj(tag);
-			if (po != nullptr && po->specialdata == nullptr && !po->bBlocked
-				&& po->Angle == nullAngle)
-			{
-				const DVector2 want = mirrored ? d.v2 : d.v1;
-				const DVector2 delta = want - po->StartSpot.pos;
-				if (delta.X != 0. || delta.Y != 0.)
-				{
-					for (unsigned i = 0; i < po->OriginalPts.Size(); i++)
-						po->OriginalPts[i].pos -= delta;
-					po->StartSpot.pos = want;
-				}
-			}
-		}
-	}
-
-	// Both arguments come from the SAME command field, +0x07, which is why they
-	// arrive together. The caller reads them; see OpenDoor for the chain
-	// (cmd_open_door raw_commands.c:4071-4076 -> register_door_swing ->
-	// spawn_door_instance -> setup_door_swing_geometry, where the COMMAND's byte
-	// +0x07 lands in the DOOR record's dword +0x0c, doors.c:549).
-
-	// M == 0 IS M == 1, NOT M == 8. The original's step is `dt * M`, or
-	// `min(dt, 8)` when M is zero (doors.c:1043-1045). dt is whole 70 Hz ticks
-	// elapsed since the previous rendered frame, so `min(dt, 8)` is exactly one
-	// angle unit per tick at anything above 8.75 fps -- a per-frame OVERSHOOT
-	// CAP, not a speed of 8. Reading it as 8 ran those doors eight times too
-	// fast.
-	const int M = speedMul > 0 ? speedMul : 1;
-
-	// THE UNIT CONVERSION IS EXACTLY 16, and it falls out rather than being
-	// fitted. EV_OpenPolyDoor's swing branch sets
-	//     m_Speed = speed * (90./64) / 8      degrees per 35 Hz tic
-	// (po_man.cpp:674), and 90/64 = 1.40625 is EXACTLY the original's degrees
-	// per angle unit -- Hexen's polyobject doors inherited the same 64-step
-	// quarter turn from the same era, so the two engines already agree on the
-	// unit. Equating the rates:
-	//     Realms  M * 1.40625 * 70 = 98.4375 * M  deg/s
-	//     GZDoom  speed * 1.40625 / 8 * 35 = 6.15234 * speed  deg/s
-	//     => speed = 16 * M
-	// Check: M = 1 gives m_Speed = 2.8125 deg/tic, so 90 degrees takes 32 tics
-	// = 0.914 s, against the original's 64 ticks at 70 Hz = 0.914 s. Exact.
-	const double speed = (mirrored ? 16.0 : -16.0) * double(M);
-
-	// DWELL IS `A` TICKS, WHATEVER THE SPEED. The reload is A*M (doors.c:749-
-	// 750) but the counter is decremented by the SAME step as the swing, M per
-	// tick (doors.c:1052) -- so it runs for A*M/M = A ticks and the dwell does
-	// NOT scale with speed. Scaling it by M here, as a first pass of this code
-	// did, would have made fast doors wait proportionally longer.
-	//
-	// A is in 70 Hz ticks and GZDoom's m_WaitTics is in 35 Hz tics, so halve.
-	//
-	// A DWELL OF ZERO MEANS THE DOOR STAYS OPEN. tick_swinging_doors tests the
-	// reload word before it counts anything down -- `cmp word [edi+0xa],0; je`
-	// (doors.c:1049) -- so a door with no dwell never starts to close by
-	// itself. This passed 0 on, and DPolyDoor reads a wait of 0 as "close at
-	// once" (po_man.cpp, `m_WaitTics >= 0`): the door opened and shut again
-	// without a pause. -1 is the engine's own "wait for ever". Three retail
-	// commands carry it, among them STUDY1's cabinet doors (key 0x13, M 44).
-	const int delay = dwellTicks > 0 ? (dwellTicks + 1) / 2 : -1;
-
-	// The arc is always 90 degrees: 64 angle units of 1.40625 degrees, settled
-	// from the sincos table's own bytes. See HANDOFF_REMAROTH.md section 12.
-	if (!EV_OpenPolyDoor(g.level, nullptr, tag, speed, DAngle::fromDeg(90.), delay, 0., PODOOR_SWING)) return CMD_NOTHING;
-	// BLOCKED, THE ORIGINAL'S SWING WAITS: tick_swinging_doors reverts the step and tries again next frame, opening or
-	// closing alike (doors.c:1094-1099, :1166-1173); Hexen's door turned a blocked closing swing back open.
-	EV_PolySwingWaits(g.level, tag);
-	if (sw != g.doorSwing.end()) sw->second.speedDegPerTic = fabs(speed) * (90. / 64) / 8;   // EV_OpenPolyDoor's m_Speed
+	if (g.level == nullptr || !g_doorsLive) return CMD_NOTHING;
+	const uint32_t rec = DoorRecordOfSector(DoorSectorOfTag(polyTag));
+	if (rec == 0) return CMD_NOTHING;
+	g_doors.ToggleDoorOpenState(rec - DoorSystem::Addr(DoorSystem::POOL));
+	if (roth_trigger_debug)
+		Printf("roth_doors: door %d toggled: state 0x%02x\n", polyTag, (unsigned)g_doors.RB(rec + 2));
 	return CMD_ACTED;
+}
+
+// The leaf of an open door is the original's door object; a shut one has none (the record is made by spawn and
+// removed on the full close, doors.c:1005-1029).
+bool LeafAwayFromShut(int polyTag)
+{
+	return DoorRecordOfSector(DoorSectorOfTag(polyTag)) != 0;
 }
 
 //==========================================================================
 //
-// ToggleDoor -- toggle_door_open_state (E/doors.c:905-912, with restart_door_open_sound E/audio.c:956-970), what a
-// use on an OPEN door leaf runs (E/input.c:1087-1098: a type-6 pick, no trigger, no chain). The door record's state
-// byte +2: bit 2 "standing open" (dwell), bit 4 "closing". restart_door_open_sound clears bit 2 and sets bit 4; a
-// door that had bit 4 already has it taken off again (`sub byte[eax+2],4`). So: opening or standing open -> closing,
-// from where it is; closing -> opening. The sound: the door's latched sound stopped, its +0x26 sound (the one
-// tick_swinging_doors plays when a dwell ends, doors.c:1057-1061) played -- roth_sound.cpp SoundDoorToggled.
-// The swing is the engine's polyobject door (po_man.h EV_TogglePolySwing) at the speed it was opened with.
+// SyncDoorLeaves -- the display. Each leaf polyobject is turned to its record's angle byte: rotate_quad turns the
+// leaf's corners by MINUS the byte, 1.40625 degrees a step (renderer.c:1557-1580, the table index (-2*b) & 0x1ff of
+// 512 a turn), about the hinge vertex at record +0x14 / +0x16 (doors.c:539-546), and the map's x,y are the engine's.
+// With no record the leaf is shut, angle 0. The pivot is set while the leaf is shut, where every vertex is
+// StartSpot + OriginalPts, so moving the spot and taking the same amount off the points leaves the leaf in place:
+// a 0xFFFF door's hinge end depends on which room it was opened from, so it can change between swings.
+// The turn is forced (fromsave): what blocks a door is the original's freeze box in roth_doors, not the engine.
 //
 //==========================================================================
 
-int ToggleDoor(int tag)
+void SyncDoorLeaves()
 {
-	if (g.level == nullptr) return CMD_NOTHING;
-	auto sw = g.doorSwing.find(tag);
-	const double speed = sw != g.doorSwing.end() ? sw->second.speedDegPerTic : 2.8125;
-	bool closing = false;
-	if (!EV_TogglePolySwing(g.level, tag, speed, closing)) return CMD_NOTHING;
-	EV_PolySwingWaits(g.level, tag);
-	SoundDoorToggled(tag, closing);
-	if (roth_trigger_debug) Printf("roth_trigger: door %d toggled: now %s\n", tag, closing ? "CLOSING" : "OPENING again");
-	return CMD_ACTED;
+	if (g.level == nullptr || !g_doorsLive) return;
+	for (const auto &kv : g.doorTag)
+	{
+		FPolyObj *po = g.level->GetPolyobj(kv.second);
+		if (po == nullptr) continue;
+		const uint32_t rec = DoorRecordOfSector(kv.first);
+		if (rec != 0 && po->Angle == nullAngle)
+		{
+			DVector2 hinge;
+			DoorToEngine(rec, (int16_t)g_doors.RW(rec + 0x14), (int16_t)g_doors.RW(rec + 0x16), hinge.X, hinge.Y);
+			const DVector2 delta = hinge - po->StartSpot.pos;
+			if (delta.X != 0. || delta.Y != 0.)
+			{
+				for (unsigned i = 0; i < po->OriginalPts.Size(); i++) po->OriginalPts[i].pos -= delta;
+				po->StartSpot.pos = hinge;
+			}
+		}
+		const DAngle target = rec != 0 ? DAngle::fromDeg(-(double)(int8_t)g_doors.RB(rec + 3) * (90. / 64.)) : nullAngle;
+		const DAngle turn = (target == nullAngle) ? -po->Angle : target - po->Angle;
+		if (fabs(turn.Degrees()) > 1e-9) po->RotatePolyobj(turn, true);
+	}
 }
 
 //==========================================================================
@@ -1661,23 +1645,46 @@ int MapTransition(Command *rec)
 
 int RunCommand(const Map &m, const Command &cc, int index);
 int RunCommandWithChain(const Map &m, const Command &cc, int index, Handlers &h);
-int SwingDoor(int tag, int speedMul, int dwellTicks, int fromSector);
 
-// A door open asked for before the level exists. `roth_door` is normally typed
-// from an +exec script, and exec runs BEFORE the deferred `map` -- so the
-// command would otherwise always find no level and do nothing. Queued here and
-// drained from the level tick, exactly as roth_diff.cpp queues its captures and
-// for the same reason. `after` lets a test watch a door mid-swing.
+// One tic of the doors, where the original runs them: inside update_player_movement, after
+// move_player_with_collision (the render pass's setup_frame_render_context -> tick_doors_for_frame), one frame of
+// two 70 Hz ticks.
+void DoorsTick()
+{
+	if (!g_doorsLive || !DoorsRefreshWorld()) return;
+	g_doors.TickDoorsForFrame(ROTH_FRAME_TICKS_PER_TIC);
+	SyncDoorLeaves();
+}
+
+// roth_door, a test instrument: a door opened as cmd_open_door would open it, through register_door_swing, from a
+// room face in front of it (a face whose sister is one of the door sector's own faces). Typed from an +exec script
+// it runs BEFORE the deferred `map`, so it is queued and drained from the level tick; `after` lets a test wait.
 struct PendingDoor
 {
 	int tag = 0;          // 0 = every door
-	int speedMul = 0;
-	int dwell = 0;
+	int speedMul = 0;     // the command's byte +7
+	int dwell = 0;        // its word +0xa
 	int after = 0;        // tics still to wait
 };
 std::vector<PendingDoor> gPendingDoors;
 void DrainPendingDialogue();      // roth_dialogue / roth_inventory, at the end of this file
 void DrainTimedCommands(FLevelLocals *level);   // roth_at, at the end of this file
+
+// The first room face in front of Realms door sector `rothSector`, as a face offset in the geometry image; 0 for none.
+uint16_t DoorRoomFace(int rothSector)
+{
+	if (rothSector < 0 || rothSector >= (int)g.map.sectors.size()) return 0;
+	const Sector &ds = g.map.sectors[rothSector];
+	for (int j = 0; j < (int)ds.faceCount && ds.firstFaceIndex >= 0; j++)
+	{
+		const int fi = ds.firstFaceIndex + j;
+		if (fi >= (int)g.map.faces.size()) break;
+		const int sis = g.map.faces[fi].sister;
+		if (sis < 0 || sis >= (int)g.map.faces.size() || g.map.faces[sis].sector == rothSector) continue;
+		return PlayerMoveFaceOffset(sis);
+	}
+	return 0;
+}
 
 void DrainPendingDoors()
 {
@@ -1691,12 +1698,11 @@ void DrainPendingDoors()
 		for (const auto &kv : g.doorTag)
 		{
 			if (d.tag != 0 && kv.second != d.tag) continue;
-			if (SwingDoor(kv.second, d.speedMul, d.dwell, -1) == CMD_ACTED) opened++;
+			const uint16_t face = (g_doorsLive && DoorsRefreshWorld()) ? DoorRoomFace(kv.first) : 0;
+			if (face != 0 && g_doors.RegisterDoorSwing(face, (uint32_t)d.speedMul, (uint32_t)d.dwell, 0, 0) != 0) opened++;
 			else refused++;
 		}
-		Printf("roth_door: %d opened, %d refused (speedM %d -> %.1f deg/s, dwell %d)\n",
-			opened, refused, d.speedMul,
-			98.4375 * double(d.speedMul > 0 ? d.speedMul : 1), d.dwell);
+		Printf("roth_door: %d opened, %d refused (mul %d, dwell %d)\n", opened, refused, d.speedMul, d.dwell);
 	}
 }
 
@@ -5962,6 +5968,7 @@ void BeginLevel(const Map &map, FLevelLocals *level, Log *log)
 	ActorsBeginLevel(g.map, level, log);
 	ClickBeginLevel();   // the original's click, fresh for the level (roth_click.cpp)
 	PlayerMoveBeginLevel(g.map, level, log);
+	DoorsBeginLevel();      // init_door_pool on the movement port's geometry (map_load.c:424)
 
 	// The game core is attached once: its flags and items are the game's, not
 	// the map's. There is no menu or save yet, so the first level this session
@@ -6448,6 +6455,7 @@ void EndLevel()
 {
 	ClickEndLevel();
 	InterfaceEndLevel();
+	DoorsEndLevel();
 	PlayerMoveEndLevel();
 	CmdClearParticleActors(false);      // the level's thinkers go with it
 	g.active = false;
@@ -6482,7 +6490,6 @@ void EndLevel()
 	g.doorTag.clear();
 	g.doorLeafSide.clear();
 	g.doorLeafRoomFace.clear();
-	g.doorSwing.clear();
 	g.lastSectorByPlayer.clear();
 	g.walk = Runtime::WalkLink();
 	g.linkMark.clear();
@@ -6586,18 +6593,6 @@ void RegisterDoorLeafSide(int sideIndex, int polyTag, int roomFace)
 	if (sideIndex < 0) return;
 	g.doorLeafSide[sideIndex] = polyTag;
 	if (roomFace >= 0) g.doorLeafRoomFace[sideIndex] = roomFace;
-}
-
-void RegisterDoorSwing(int polyTag, int marker, int sectorAcrossC1, int sectorAcrossC3,
-	double v1x, double v1y, double v2x, double v2y)
-{
-	Runtime::DoorSwing d;
-	d.marker = marker;
-	d.secC1 = sectorAcrossC1;
-	d.secC3 = sectorAcrossC3;
-	d.v1 = DVector2(v1x, v1y);
-	d.v2 = DVector2(v2x, v2y);
-	g.doorSwing[polyTag] = d;
 }
 
 void RegisterFaceSide(int rothFace, int sideIndex)
@@ -6816,23 +6811,29 @@ void FireTrackedObjectTrigger(int rothSector, int rothIndex)
 
 bool RealmsDoorOpen(int rothSector)
 {
-	if (!g.active || g.level == nullptr) return false;
-	auto it = g.doorTag.find(rothSector);
-	if (it == g.doorTag.end()) return false;
-	FPolyObj *po = g.level->GetPolyobj(it->second);
-	if (po == nullptr) return false;
-	return po->specialdata != nullptr || po->Angle != nullAngle;
+	return g.active && DoorRecordOfSector(rothSector) != 0;
 }
 
-// The player movement's view of the live world (roth_playermove_engine.h).
-bool RealmsDoorLeaf(int rothSector, double xs[4], double ys[4])
+// The player movement's view of the door pool (roth_playermove_engine.cpp SyncWorld -> its MoveDoor list, which
+// gather_nearby_doors / collect_doors_near_query walk): record `i`'s words +0 and +0x10 and the leaf's corners as
+// rotate_quad last left them, at [rec+0x2e] + 0x82, 0x10 a corner, x then y at +4 (renderer.c:1557-1580).
+int RealmsDoorPoolCount()
 {
-	if (!g.active || g.level == nullptr) return false;
-	auto it = g.doorTag.find(rothSector);
-	if (it == g.doorTag.end()) return false;
-	FPolyObj *po = g.level->GetPolyobj(it->second);
-	if (po == nullptr || po->Vertices.Size() != 4) return false;
-	for (int k = 0; k < 4; k++) { xs[k] = po->Vertices[k]->fX(); ys[k] = po->Vertices[k]->fY(); }
+	return (g.active && g_doorsLive) ? (int)g_doors.G8(DoorSystem::COUNT) : 0;
+}
+
+bool RealmsDoorPoolEntry(int i, uint16_t &sector, uint16_t &sectorB, int16_t x[4], int16_t y[4])
+{
+	if (i < 0 || i >= RealmsDoorPoolCount()) return false;
+	const uint32_t rec = DoorSystem::Addr(DoorSystem::POOL) + (uint32_t)i * DoorSystem::STRIDE;
+	sector = g_doors.RW(rec);
+	sectorB = g_doors.RW(rec + 0x10);
+	uint32_t p = g_doors.RD(rec + 0x2e) + 0x82;
+	for (int k = 0; k < 4; k++, p += 0x10)
+	{
+		x[k] = (int16_t)g_doors.RW(p);
+		y[k] = (int16_t)g_doors.RW(p + 4);
+	}
 	return true;
 }
 uint32_t RealmsSpeedShift() { return g_cmd.speedShift; }
@@ -6965,8 +6966,7 @@ bool ActivateLine(line_t *line, AActor *who, int side, int activationType,
 	// chain (E/input.c:1087-1098). Only a SHUT door is its room face (the original has no door object then).
 	if (leaf != g.doorLeafSide.end() && isUse)
 	{
-		FPolyObj *po = g.level->GetPolyobj(leaf->second);
-		if (po != nullptr && (po->specialdata != nullptr || po->bBlocked || fabs(po->Angle.Normalized180().Degrees()) > 0.01))
+		if (LeafAwayFromShut(leaf->second))   // the door pool holds its record (roth_doors)
 		{
 			const int toggled = ToggleDoor(leaf->second);
 			if (roth_trigger_debug)
@@ -7003,41 +7003,12 @@ bool ActivateLine(line_t *line, AActor *who, int side, int activationType,
 	}
 	if (leaf != g.doorLeafSide.end())
 	{
-		// Printed BEFORE the swing as well as after, because this call is newly
-		// reachable from play and the first thing it has to prove is that it
-		// returns at all. Until the leaves were marked, nothing from the use
-		// path had ever entered SwingDoor -- roth_door reaches it from the
-		// console, outside any traversal -- so a crash inside it would
-		// otherwise look identical to never arriving here.
-		if (roth_trigger_debug)
-		{
-			Printf("roth_trigger: line %d is door leaf, poly tag %d, event 0x%x,"
-				" %s\n", line->Index(), leaf->second, (unsigned)activationType,
-				isUse ? "entering SwingDoor" : "not a use, no swing");
-		}
-
-		// Report the SWING'S OWN RESULT, not just that one was attempted. A
-		// door that is already open, or whose tag matches no polyobject, comes
-		// back CMD_NOTHING, and "swinging" printed before the call cannot tell
-		// those apart from a door that moved.
-		const int fromSector = (who != nullptr && who->Sector != nullptr
-			&& who->Sector->Index() < (int)g.map.sectors.size()) ? who->Sector->Index() : -1;
-		const int swung = isUse ? SwingDoor(leaf->second, 0, 0, fromSector) : CMD_NOTHING;
+		// A SHUT DOOR WHOSE ROOM FACE CARRIES NO CHAIN DOES NOTHING. The original sees only that face (it has no door
+		// object while the door is shut), and a face with no trigger runs nothing; there is no swing a click starts
+		// by itself. Owned all the same: the leaf carries ROTH_LINE_SPECIAL, which Doom must never execute.
 		if (roth_trigger_debug && isUse)
-		{
-			Printf("roth_trigger: line %d swing returned -> %s\n", line->Index(),
-				swung == CMD_ACTED ? "SWUNG"
-				                   : "use accepted but swing refused");
-		}
-		// Owned either way: the leaf carries ROTH_LINE_SPECIAL, and handing it
-		// back to Doom would have the engine try to execute that special.
-		//
-		// speedMul 0 is the original's own default -- SwingDoor reads M == 0 as
-		// M == 1 (doors.c:1043-1045) -- and dwell 0 leaves it open rather than
-		// self-closing, because a clicked door in the original waits for the
-		// player. This OPENS; toggle_door_open_state also CLOSES on the second
-		// click, which is the outstanding "closing, blocking, the second use"
-		// item and needs the door's own state word, not another argument here.
+			Printf("roth_trigger: line %d is the leaf of shut door %d; its room face has no chain: nothing\n",
+				line->Index(), leaf->second);
 		return true;
 	}
 
@@ -8293,13 +8264,6 @@ int SideIndex(const line_t *line, int side)
 	return sd != nullptr ? (int)(sd - &g.level->sides[0]) : -1;
 }
 
-bool LeafAwayFromShut(int polyTag)
-{
-	if (g.level == nullptr) return false;
-	FPolyObj *po = g.level->GetPolyobj(polyTag);
-	return po != nullptr && (po->specialdata != nullptr || po->Angle != nullAngle);
-}
-
 bool HasEvent(int sideIdx, TrigEvent want)
 {
 	auto it = g.bySide.find(sideIdx);
@@ -8944,6 +8908,8 @@ void TickLevelLogic(FLevelLocals *level)
 	// game_core.c:488-493). The original's own movement, collision and vertical physics
 	// (roth_playermove.h), two 70 Hz ticks and one frame a tic.
 	PlayerMoveTick(level);
+	// The doors, inside update_player_movement after move_player_with_collision (roth_doors; DoorsTick).
+	DoorsTick();
 
 	// run_gameplay_frame's click, after the player's tick (game_core.c:874-876): the crosshair's pick,
 	// classified, and a click on it (roth_click.cpp, roth_click.h, tools/click_test).
@@ -8971,21 +8937,11 @@ void TickLevelLogic(FLevelLocals *level)
 
 //==========================================================================
 //
-// roth_door -- swing a door leaf on demand.
-//
-// WHY THIS EXISTS. The leaves have been built, hinged and tagged for weeks and
-// NOTHING HAS EVER OPENED ONE: the only route in is a 0x2F command, which needs
-// a trigger to fire, which needs the player to use the right wall. So the swing
-// itself -- the geometry, the winding, the arc, the rate -- has never once been
-// watched. This is the shortest path to seeing it, and it deliberately goes
-// through SwingDoor so it tests the REAL conversion rather than a copy.
-//
-// It takes the command record's RAW fields, so the numbers here are the numbers
-// a map would supply:
-//   roth_door <tag|all> [speedM] [dwellTicks]
-// speedM is byte +0x07 (0 behaves as 1); dwellTicks is word +0x0a in 70 Hz
-// ticks. With no arguments it lists the tags instead of opening anything, so a
-// mistyped tag does not look like a broken door.
+// roth_door -- open a door on demand, as cmd_open_door would: register_door_swing through a room face in front of
+// the door (DoorRoomFace), so the whole of roth_doors runs -- the pool, the partner leaf, the swing, the dwell.
+//   roth_door <tag|all> [mul] [dwell] [afterTics]
+// mul is the command's byte +7 (0 steps one unit a tick, doors.c:1043-1045) and dwell its word +0xa (0 stays open).
+// With no arguments it lists the tags instead of opening anything, so a mistyped tag does not look like a broken door.
 //
 //==========================================================================
 
@@ -9047,7 +9003,7 @@ CCMD(roth_door)
 {
 	if (argv.argc() < 2)
 	{
-		Printf("roth_door <tag|all> [speedM] [dwellTicks] [afterTics]\n");
+		Printf("roth_door <tag|all> [mul] [dwell] [afterTics]\n");
 		if (g.level != nullptr && !g.doorTag.empty())
 		{
 			FString tags;
@@ -9064,7 +9020,7 @@ CCMD(roth_door)
 	d.dwell    = argv.argc() > 3 ? atoi(argv[3]) : 0;
 	d.after    = argv.argc() > 4 ? atoi(argv[4]) : 0;
 	gPendingDoors.push_back(d);
-	Printf("roth_door: queued (tag %d, speedM %d, dwell %d, after %d tics)\n",
+	Printf("roth_door: queued (tag %d, mul %d, dwell %d, after %d tics)\n",
 		d.tag, d.speedMul, d.dwell, d.after);
 }
 

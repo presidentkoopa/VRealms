@@ -149,26 +149,14 @@ void SyncWorld()
 		pm.SetSectorTextureOverride(i, s.textureMapOverride);
 		if (s.platformIndex >= 0 && (size_t)s.platformIndex < m.platforms.size())
 			pm.SetPlatformHeights(i, m.platforms[s.platformIndex].undersideZ, m.platforms[s.platformIndex].topZ);
-		if (s.IsDoorCapable())
-		{
-			// a door spawned for this sector: its byte +0x16 bit 0 (doors.c:464, kept once set) and a
-			// door record with its leaf (find_record_by_id, find_door_by_sector)
-			const bool open = RealmsDoorOpen(i);
-			if (open) pm.SetSectorDoorFlag(i, true);
-			double xs[4], ys[4];
-			if (open && RealmsDoorLeaf(i, xs, ys))
-			{
-				MoveDoor d;
-				d.sector = pm.SectorOffset(i);
-				for (int k = 0; k < 4; k++)
-				{
-					double ox, oy;
-					ToOriginal(i, xs[k], ys[k], ox, oy);
-					d.x[k] = W16((int)lround(ox)); d.y[k] = W16((int)lround(oy));
-				}
-				pm.doors.push_back(d);
-			}
-		}
+	}
+	// THE DOOR POOL, as the original's collision reads it: roth_doors owns the records and the sectors' +0x16 door
+	// tag (it writes that byte into this image itself, doors.c:529-536, 1149-1152, 1185-1197), so nothing here
+	// guesses either from the engine's polyobjects.
+	for (int r = 0, n2 = RealmsDoorPoolCount(); r < n2; r++)
+	{
+		MoveDoor d;
+		if (RealmsDoorPoolEntry(r, d.sector, d.sectorB, d.x, d.y)) pm.doors.push_back(d);
 	}
 	// the objects buffer (0x90aa4) rebuilt from the live objects: a word per sector from +2 (the
 	// sector's list offset, 0 = none), then each list: a count byte, a pad byte, 16 bytes an object
@@ -549,6 +537,48 @@ bool PlayerMoveFromOriginal(int x, int y, int z, double &ex, double &ey, int &en
 	ex = x + dx + g_move.wrapX;
 	ey = y + dy + g_move.wrapY;
 	return true;
+}
+
+// THE DOORS' WORLD (roth_doors.h DoorWorld): the original's geometry image (0x90aa8) and vertex image (0x90aac) --
+// this file's, the same bytes the collision reads, so the door code's writes to a sector's +0x16 are the
+// collision's -- and the player as the original holds it (0x90a8e x, 0x90a96 y, 0x90a92 z, 0x90c12 sector).
+bool PlayerMoveDoorWorld(uint8_t *&fs, size_t &fsSize, const uint8_t *&gs, size_t &gsSize,
+	int16_t &x, int16_t &y, int16_t &z, uint16_t &sector)
+{
+	PlayerMove &pm = g_move.pm;
+	if (pm.es.empty() || pm.gs.empty()) return false;
+	fs = pm.es.data(); fsSize = pm.es.size();
+	gs = pm.gs.data(); gsSize = pm.gs.size();
+	x = (int16_t)(uint16_t)(pm.x >> 16); y = (int16_t)(uint16_t)(pm.y >> 16); z = (int16_t)(uint16_t)(pm.z >> 16);
+	sector = pm.sector;
+	return true;
+}
+
+// The original's map place in sector `engineSector` -> the engine's (ToOriginal's inverse).
+bool PlayerMoveToEngine(int engineSector, double ox, double oy, double &ex, double &ey)
+{
+	double dx = 0., dy = 0.;
+	if (engineSector >= 0) SectorShift(engineSector, dx, dy);
+	ex = ox + dx + g_move.wrapX;
+	ey = oy + dy + g_move.wrapY;
+	return true;
+}
+
+// A sector's record offset in the geometry image and back; a face's (the face section starts at the image's word
+// +6, 0xc bytes a face, in the file's order -- find_face_record, raw_commands.c).
+uint16_t PlayerMoveSectorOffsetOf(int engineSector)
+{
+	const PlayerMove &pm = g_move.pm;
+	return (engineSector >= 0 && engineSector < pm.SectorCount()) ? pm.SectorOffset(engineSector) : 0;
+}
+int PlayerMoveSectorIndexOf(uint16_t offset) { return g_move.pm.SectorIndex(offset); }
+uint16_t PlayerMoveFaceOffset(int faceIndex)
+{
+	const std::vector<uint8_t> &es = g_move.pm.es;
+	if (faceIndex < 0 || es.size() < 8) return 0;
+	const uint32_t f0 = (uint32_t)(es[6] | (es[7] << 8));
+	const uint32_t off = f0 + (uint32_t)faceIndex * 0xc;
+	return off + 0xc <= es.size() ? (uint16_t)off : 0;
 }
 
 } // namespace roth

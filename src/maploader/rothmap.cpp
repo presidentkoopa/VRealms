@@ -2643,8 +2643,8 @@ void MapLoader::LoadRothMap(MapData *map, FMissingTextureTracker &missingtex)
 			//   0xFFFF  mirrored only when opened from the room across c3
 			// 160 of the 167 retail doors carry FFFD or FFFE, so their pivot is
 			// fixed by the map and is set here; the 7 FFFF doors start on
-			// vertex1 and roth::SwingDoor moves the pivot when one is opened
-			// from the other side. Pinning every door to vertex1 put 74 doors'
+			// vertex1, and roth_runtime.cpp SyncDoorLeaves puts the pivot on the
+			// door record's hinge (+0x14/+0x16) when roth_doors opens one. Pinning every door to vertex1 put 74 doors'
 			// pivot one slab thickness out.
 			const roth::Face &hf = rm.faces[rs.hingeFace];
 			const roth::TextureMap *hingeTm =
@@ -3117,21 +3117,6 @@ void MapLoader::LoadRothMap(MapData *map, FMissingTextureTracker &missingtex)
 			// And tell the runtime, so a command that names this door can find
 			// the polyobject that swings without searching the tag table.
 			roth::RegisterDoor((int)i, tag);
-			// What decides the swing, for the runtime: the marker, the rooms
-			// across c1 and c3, and both ends of the hinge edge where the leaf
-			// really stands (doors.c:516-546).
-			{
-				const roth::Face &c1f = rm.faces[f0 + ((hingeRel + 1) & 3)];
-				const roth::Face &c3f = rm.faces[f0 + ((hingeRel + 3) & 3)];
-				const int secAcrossC1 = (c1f.sister >= 0 && c1f.sister < (int)rm.faces.size())
-					? rm.faces[c1f.sister].sector : -1;
-				const int secAcrossC3 = (c3f.sister >= 0 && c3f.sister < (int)rm.faces.size())
-					? rm.faces[c3f.sister].sector : -1;
-				roth::RegisterDoorSwing(tag, hingeMarker, secAcrossC1, secAcrossC3,
-					double(rm.vertices[hf.vertex1].x) + shiftX, double(rm.vertices[hf.vertex1].y) + shiftY,
-					double(rm.vertices[hf.vertex2].x) + shiftX, double(rm.vertices[hf.vertex2].y) + shiftY);
-			}
-
 			vSector++; vVertex += 8; vLine += 8;
 			leavesBuilt++;
 		}

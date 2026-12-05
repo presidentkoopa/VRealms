@@ -73,7 +73,9 @@ public:
 	// address in DoorMemory.
 	virtual void PlayWorldSoundAtPos(uint32_t e, uint32_t param) { (void)e; (void)param; }
 	virtual void StopSoundById(uint32_t id) { (void)id; }                               // 0x26d8a
-	virtual void PlayEntitySound(uint32_t idMinus1, int16_t x, int16_t y) { (void)idMinus1; (void)x; (void)y; } // 0x271c4
+	// play_entity_sound (0x271c4) at (x, y) in the original's map space; `rec` is the door record whose shut sound it
+	// is (its word +0 names the door sector, for the caller's placing of the point).
+	virtual void PlayEntitySound(uint32_t rec, uint32_t idMinus1, int16_t x, int16_t y) { (void)rec; (void)idMinus1; (void)x; (void)y; }
 	virtual void MarkSoundHandleById(uint32_t id) { (void)id; }                         // 0x26de4
 	// call [rec+4] / [slot+0xa] (mode 0 shut, 1 slid shut, 2 / 3 a dwell ended). Never non-zero on retail data.
 	virtual void DoorCallback(uint32_t target, uint32_t rec, uint32_t mode) { (void)target; (void)rec; (void)mode; }

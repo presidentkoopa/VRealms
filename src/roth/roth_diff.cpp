@@ -193,7 +193,7 @@ static const int SHOOT_OP_MARKER = -6;
 //
 // 0x18 is the left-click-wall trigger and the busiest category in the map (26
 // records), and it had NEVER been observed firing: every door pose in every
-// test so far hit a door LEAF, which short-circuits to SwingDoor before the
+// test so far hit a door LEAF, which short-circuited to the leaf's swing before the
 // trigger path is reached. "LIVE -- the use key" in the load report was a label
 // derived from the wiring, not an observation, which is exactly the kind of
 // claim this project keeps catching.
@@ -762,7 +762,7 @@ CCMD(rothdiff_shoot)
 // Same placement as rothdiff_shoot, the use key instead of a shot. This exists
 // because 0x18 is the busiest trigger category in the map and had never been
 // seen to fire: every door pose used for testing hits a door LEAF, which
-// short-circuits to SwingDoor before the trigger path is reached, so the use
+// short-circuited to the leaf's swing before the trigger path was reached, so the use
 // key had only ever been proven against doors.
 CCMD(rothdiff_usewall)
 {

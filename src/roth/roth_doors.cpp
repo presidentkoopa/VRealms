@@ -713,7 +713,7 @@ void DoorSystem::TickSecondaryDoors(uint32_t edxIn)
 				if (RW(edi + 0x20) != 0 && callees) callees->StopSoundById(RW(edi + 0x1c));
 				{
 					const uint16_t snd = RW(edi + 0x2a);
-					if (snd != 0 && callees) callees->PlayEntitySound((uint16_t)(snd - 1), (int16_t)RW(edi + 0x16), (int16_t)RW(edi + 0x18));
+					if (snd != 0 && callees) callees->PlayEntitySound(edi, (uint16_t)(snd - 1), (int16_t)RW(edi + 0x16), (int16_t)RW(edi + 0x18));
 				}
 				WW(edi + 8, RW(edi + 6));
 				{
@@ -893,7 +893,7 @@ L_shut:
 	if (RW(edi + 0x1e) != 0 && callees) callees->StopSoundById(RW(edi + 0x1a));
 	{
 		const uint16_t snd = RW(edi + 0x28);
-		if (snd != 0 && callees) callees->PlayEntitySound((uint16_t)(snd - 1), (int16_t)RW(edi + 0x14), (int16_t)RW(edi + 0x16));
+		if (snd != 0 && callees) callees->PlayEntitySound(edi, (uint16_t)(snd - 1), (int16_t)RW(edi + 0x14), (int16_t)RW(edi + 0x16));
 	}
 	if (RD(edi + 4) != 0 && callees) callees->DoorCallback(RD(edi + 4), edi, 0);
 	{

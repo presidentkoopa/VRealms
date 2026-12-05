@@ -70,14 +70,6 @@ void EndLevel();
 // SECTOR index of the doorway.
 void RegisterDoor(int rothSector, int polyTag);
 
-// What decides which way a door swings and about which end of its hinge edge
-// (setup_door_swing_geometry, doors.c:506-546): the hinge mapping's faceID
-// ("marker": 0xFFFE never mirrored, 0xFFFD always, 0xFFFF mirrored when the
-// door is opened from the room across corner c3), the Realms sectors across
-// the two broad faces c1 and c3, and where vertex1 and vertex2 of the hinge
-// face c0 stand in the level. Recorded by the loader, per polyobject tag.
-void RegisterDoorSwing(int polyTag, int marker, int sectorAcrossC1, int sectorAcrossC3,
-	double v1x, double v1y, double v2x, double v2y);
 
 // Which engine sidedef a Realms face became. Only the loader knows both, and a
 // trigger names a FACE while the engine hands us a sidedef, so without this the
@@ -180,14 +172,15 @@ bool FireObjectChain(int rothSector, int rothIndex);
 // fire_tracked_object_trigger (raw_commands.c:2966-2996): the player walked into object (sector, index); the first
 // live 0x39 keyed to its id (the object table's +0x40 list) fires, through fire_trigger_on_contact.
 void FireTrackedObjectTrigger(int rothSector, int rothIndex);
-// Whether a Realms door sector's leaf is away from its closed place (swinging
-// or open) -- what the original's door pool holds (find_record_by_id,
-// renderer.c:1394), which decides whether its renderer looks through it.
+// Whether the original's door pool holds a record for this Realms door sector (find_record_by_id, renderer.c:1394:
+// record +0 is the sector) -- a door swinging or standing open.
 bool RealmsDoorOpen(int rothSector);
-// For the player movement (roth_playermove_engine.h): a door leaf's four corners as they stand
-// (engine space; false when the sector has no leaf of four), the 0x41 shift latched this frame,
-// the dialogue freeze (0x83aea busy, 0x83125 gate) and the live map.
-bool RealmsDoorLeaf(int rothSector, double xs[4], double ys[4]);
+// For the player movement (roth_playermove_engine.h): the door pool (roth_doors, the original's records at 0x8b3f8)
+// -- how many records, and record `i`'s two sector keys (+0, +0x10) and its leaf's rotated corners in the original's
+// map space, as the collision reads them -- the 0x41 shift latched this frame, the dialogue freeze (0x83aea busy,
+// 0x83125 gate) and the live map.
+int RealmsDoorPoolCount();
+bool RealmsDoorPoolEntry(int i, uint16_t &sector, uint16_t &sectorB, int16_t x[4], int16_t y[4]);
 uint32_t RealmsSpeedShift();
 void RealmsDialogueFreeze(uint32_t &busy, uint32_t &gate);
 const Map *RealmsLiveMap();

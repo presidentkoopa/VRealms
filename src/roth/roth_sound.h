@@ -81,14 +81,16 @@ void SoundMoverExit(int node, bool wasStarted, uint16_t endSoundPlusOne, bool as
 
 // ---- doors ------------------------------------------------------------------
 
-// A door swing was just registered (alloc_door_record, doors.c:608-636). The
-// three ids are the command record's +0x0c, +0x0e and +0x10, each stored one
-// higher with 0 for silence: played while it opens, while it closes, and when
-// it has shut (doors.c:1049-1063, 1087-1091, 1140-1145). `polyTag` is the
-// polyobject the loader built for the leaf; the swing is followed on it.
-void SoundDoorOpened(int polyTag, uint16_t openPlusOne, uint16_t closePlusOne, uint16_t shutPlusOne);
-// toggle_door_open_state's sound (restart_door_open_sound): `closing` the way the door goes now.
-void SoundDoorToggled(int polyTag, bool closing);
+// The door code's sound calls (roth_doors.h DoorCallees; doors.c reaches them through these). A door's sub-record is
+// the sound's header, held in roth_doors' memory: `emitter` is its address there, its fields are passed as read.
+// play_world_sound_at_pos -> play_sound_unique (audio.c:908, 859-893): `flags` is the header's byte +8, cleared of
+// bit 7 when a one-shot fires or is silent, as the original writes it back into the record.
+bool SoundDoorPlayWorldAt(int emitter, int x, int y, uint16_t sound, uint8_t &flags, uint8_t zone, uint16_t range, uint8_t vol8);
+// stop_sound_by_id (audio.c:581) / mark_sound_handle_by_id (renderer.c:11594), matched on the emitter's live word +6,
+// read through `idOf` (set once by the runtime).
+bool SoundDoorStopById(uint16_t id);
+bool SoundDoorMarkById(uint16_t id);
+void SoundSetDoorIdReader(uint16_t (*idOf)(int emitter));
 
 // ---- music (DBASE100 ops 0x1a / 0x1b) ---------------------------------------
 

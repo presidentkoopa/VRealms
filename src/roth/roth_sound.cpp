@@ -100,7 +100,7 @@ enum EmitterKind
 	EMIT_ENTITY,        // static emitter 0x83eb0, range 2000 (audio.c:1062-1063)
 	EMIT_ENTITY_OBJ,    // static emitter 0x83ec2, range 1000
 	EMIT_NODE,          // a map sound node
-	EMIT_DOOR,          // a door's own sub-record (doors.c:618)
+	EMIT_DOOR,          // a door's own sub-record (doors.c:618): `emitter` is its address in roth_doors' memory
 };
 
 // One of the sixteen playing-sound records.
@@ -108,7 +108,7 @@ struct Handle
 {
 	bool used = false;
 	EmitterKind kind = EMIT_EFFECT;
-	int emitter = 0;            // node index, or door polyobject tag
+	int emitter = 0;            // node index, or a door sub-record's address (roth_doors)
 	uint8_t flags = 0;          // rec+4: 0x20 static, 0x80 own coords, else the node's mode
 	uint8_t zone = 0;           // rec+6
 	int row = 0;
@@ -125,16 +125,6 @@ struct Handle
 	int ticksLeft = 0;          // to the end of this pass through it
 };
 
-struct DoorSound
-{
-	int tag = 0;
-	uint16_t closePlusOne = 0, shutPlusOne = 0;
-	bool marker = false;        // word[e+0xa] != 0: a door sound is latched
-	int phase = 0;              // 0 opening, 1 open, 2 closing
-	double startAngle = 0.;
-	double lastSwing = 0.;
-	int x = 0, y = 0;
-};
 
 struct Pending { int what; int a, b, c; };
 
@@ -154,8 +144,7 @@ struct State
 	bool levelUp = false;
 	SfxSection section;
 	Handle handles[16];
-	std::vector<DoorSound> doors;
-	std::vector<DoorSound> known;               // every door swung this level: its sounds and its shut angle
+	uint16_t (*doorIdOf)(int emitter) = nullptr;   // a door sub-record's live word +6 (SoundSetDoorIdReader)
 	uint16_t rng = 0;                           // the word at 0x85328
 	int rngTicks = 0;
 
@@ -578,37 +567,6 @@ bool PlayNodeUnique(int nodeIndex, uint32_t dist2)
 	return true;
 }
 
-// play_sound_unique for a door's sub-record: mode 0, no zone, range 1000,
-// volume 0x40 (doors.c:618-634; restart_door_open_sound, audio.c:956-970).
-bool PlayDoorUnique(DoorSound &d, int row)
-{
-	S.asked++;
-	if (!S.bank.IsOpen()) { S.dropNoSample++; return false; }
-	if (EmitterIsPlaying(EMIT_DOOR, d.tag)) { S.asked--; return false; }
-	const int idx = FindFree();
-	if (idx < 0) { S.dropNoSlot++; return false; }
-	int px = 0, py = 0;
-	if (!ListenerXY(px, py)) { S.dropSilent++; return false; }
-
-	Handle &h = S.handles[idx];
-	h = Handle();
-	h.kind = EMIT_DOOR;
-	h.emitter = d.tag;
-	h.flags = 0;
-	h.row = row;
-	h.x = d.x; h.y = d.y;
-	h.range = 0x3e8;
-	h.vol8 = 0x40;
-	h.dist2 = (uint32_t)((h.x - px) * (h.x - px) + (h.y - py) * (h.y - py));     // audio.c:899-903
-	const int32_t vol = SfxVolume(h.range, h.vol8, nullptr, h.x, h.y, px, py, h.dist2, 0x7fff, &h.dist);
-	if (vol == 0) { S.dropSilent++; h = Handle(); return false; }
-	if (!RowPlayable(row)) { S.dropNoSample++; h = Handle(); return false; }
-	h.used = true;
-	h.target = vol;
-	if (!StartChannel(h, vol, true)) { h = Handle(); return false; }
-	return true;
-}
-
 // stop_sound_handle_voice (audio.c:565-577) / stop_sound_by_id (:581-597):
 // the first record of that emitter, stopped and cleared.
 bool StopEmitter(EmitterKind kind, int emitter)
@@ -672,82 +630,6 @@ void UpdateActive()
 			soundEngine->SetVolume(h.chan, float(h.applied) / 32767.f);
 		}
 		// The pan (:1041-1047) is the engine's: the source has a position.
-	}
-}
-
-//==========================================================================
-//
-// Doors. tick_swinging_doors (doors.c:1030-1147) plays and stops a door's
-// sounds at the turns of its swing. The swing itself is the engine's
-// polyobject door here (SwingDoor in roth_runtime.cpp), so the turns are read
-// off the polyobject: how far it has rotated from where it stood.
-//
-//   opening -> fully open   stop the door's latched sound (:1087-1091)
-//   dwell over, closing     play the close sound, latched (:1049-1063)
-//   fully closed            stop the latched sound, then the shut sound as
-//                           an entity sound at the door (:1140-1145)
-//
-// [approximation] The original's position for these is a vertex of the door
-// face (doors.c:546-547); this uses the polyobject's start spot, its hinge.
-// Which end of the face the original's vertex is was not established.
-//
-//==========================================================================
-
-double DoorSwing(const DoorSound &d, FPolyObj *po)
-{
-	double a = fabs(po->Angle.Degrees() - d.startAngle);
-	while (a > 180.) a = fabs(a - 360.);
-	return a;
-}
-
-void TickDoors()
-{
-	if (S.level == nullptr) return;
-	for (size_t i = 0; i < S.doors.size(); )
-	{
-		DoorSound &d = S.doors[i];
-		FPolyObj *po = S.level->GetPolyobj(d.tag);
-		if (po == nullptr) { S.doors.erase(S.doors.begin() + i); continue; }
-		const double swing = DoorSwing(d, po);
-		const bool moving = fabs(swing - d.lastSwing) > 1e-6;
-		const bool growing = swing > d.lastSwing + 1e-6;
-		bool done = false;
-
-		if (d.phase == 0)                                // opening
-		{
-			if (!moving && swing > 1.)
-			{
-				if (d.marker) StopEmitter(EMIT_DOOR, d.tag);
-				d.phase = 1;
-			}
-			else if (!moving && po->specialdata == nullptr) done = true;    // never got going
-		}
-		else if (d.phase == 1)                           // open, dwelling
-		{
-			if (moving && !growing)
-			{
-				d.marker = false;                        // WW(e + 0xa, 0), doors.c:1056
-				if (d.closePlusOne != 0)
-				{
-					d.marker = true;                     // WW(e + 0xa, 0x3e8), :1060
-					PlayDoorUnique(d, (int)d.closePlusOne - 1);
-				}
-				d.phase = 2;
-			}
-			else if (po->specialdata == nullptr) done = true;   // the engine dropped the door thinker
-		}
-		else                                             // closing
-		{
-			if (growing) d.phase = 0;                    // blocked and swung back (doors.c "revert")
-			else if (!moving && swing < 0.01)
-			{
-				if (d.marker) StopEmitter(EMIT_DOOR, d.tag);
-				if (d.shutPlusOne != 0) PlayObject((uint32_t)d.shutPlusOne - 1, d.x, d.y, EMIT_ENTITY);
-				done = true;
-			}
-		}
-		d.lastSwing = swing;
-		if (done) S.doors.erase(S.doors.begin() + i); else i++;
 	}
 }
 
@@ -820,7 +702,7 @@ void PrintStatus()
 			KindName(h.kind), h.emitter, h.row, h.x, h.y, h.range, (int)h.applied, (int)h.target,
 			(int)h.chan, soundEngine != nullptr && soundEngine->IsPlaying(h.chan) ? "playing" : "ended");
 	}
-	Printf("  records in use %d of 16; doors followed %d\n", used, (int)S.doors.size());
+	Printf("  records in use %d of 16\n", used);
 	Printf("  asked %d, started %d, dropped: %d no free record, %d silent or out of range,"
 		" %d no such sample, %d refused by the engine\n",
 		S.asked, S.started, S.dropNoSlot, S.dropSilent, S.dropNoSample, S.dropEngine);
@@ -919,7 +801,6 @@ void SoundBeginLevel(const Map &map, FLevelLocals *level, Log *log)
 	S.level = level;
 	S.levelUp = true;
 	for (Handle &h : S.handles) h = Handle();    // the engine stops every channel at level start
-	S.doors.clear();
 	S_MemoryMusicHook = MemoryMusic;
 
 	OpenBank(log);
@@ -959,7 +840,6 @@ void SoundBeginLevel(const Map &map, FLevelLocals *level, Log *log)
 void SoundEndLevel()
 {
 	for (Handle &h : S.handles) Release(h);
-	S.doors.clear();
 	S.section = SfxSection();
 	S.levelUp = false;
 	S.level = nullptr;
@@ -996,7 +876,6 @@ void SoundTick(FLevelLocals *level)
 		for (const SfxQueryEntry &e : found) PlayNodeUnique(e.node, e.dist2);   // :925-937
 	}
 
-	TickDoors();
 	UpdateActive();
 
 	// The speech record is not one of the sixteen; forget it when it ends.
@@ -1095,64 +974,70 @@ void SoundMoverExit(int node, bool wasStarted, uint16_t endSoundPlusOne, bool as
 
 // restart_door_open_sound (E/audio.c:956-970) for toggle_door_open_state: the latched sound stopped, the door's +0x26
 // sound (its close sound: the one a dwell's end plays) played and latched; the tracker then follows the new way.
-void SoundDoorToggled(int polyTag, bool closing)
+// play_world_sound_at_pos (audio.c:908-914) -> play_sound_unique (:859-893) for a door's sub-record: its header is
+// the sub-record itself (x +0, y +2, sound +4, id +6, flags +8, zone +9, range +0xa, volume +0x10).
+bool SoundDoorPlayWorldAt(int emitter, int x, int y, uint16_t sound, uint8_t &flags, uint8_t zone, uint16_t range, uint8_t vol8)
 {
-	if (S.level == nullptr) return;
-	DoorSound *d = nullptr;
-	for (DoorSound &e : S.doors) if (e.tag == polyTag) d = &e;
-	if (d == nullptr)
+	S.asked++;
+	if (!S.bank.IsOpen()) { S.dropNoSample++; return false; }                    // :861 (and :910's gate)
+	if (EmitterIsPlaying(EMIT_DOOR, emitter)) { S.asked--; return false; }       // :863
+	const int idx = FindFree();
+	if (idx < 0) { S.dropNoSlot++; return false; }                                // :865
+	int px = 0, py = 0;
+	if (!ListenerXY(px, py)) { S.dropSilent++; return false; }
+
+	Handle &h = S.handles[idx];
+	h = Handle();
+	h.kind = EMIT_DOOR;
+	h.emitter = emitter;
+	h.flags = (uint8_t)(flags & 7);                                               // :869
+	h.zone = zone;                                                                // :870
+	h.row = sound;
+	h.x = (int)(int16_t)x; h.y = (int)(int16_t)y;
+	h.range = range;
+	h.vol8 = vol8;
+	h.dist2 = (uint32_t)((h.x - px) * (h.x - px) + (h.y - py) * (h.y - py));     // au_play_world_body, :899-903
+	const int mode = h.flags & 7;
+	const int32_t vol = SfxVolume(h.range, h.vol8, S.section.Zone(h.zone), h.x, h.y, px, py, h.dist2, 0x7fff, &h.dist);
+	if (vol == 0)                                                                 // :874-878
 	{
-		const DoorSound *k = nullptr;
-		for (const DoorSound &e : S.known) if (e.tag == polyTag) k = &e;
-		if (k == nullptr) return;   // never swung by the original's open this level: no sounds known
-		S.doors.push_back(*k);
-		d = &S.doors.back();
-		FPolyObj *po = S.level->GetPolyobj(polyTag);
-		d->lastSwing = po != nullptr ? DoorSwing(*d, po) : 0.;
+		if (mode == 0) flags &= 0x7f;
+		S.dropSilent++;
+		h = Handle();
+		return false;
 	}
-	if (d->marker) StopEmitter(EMIT_DOOR, d->tag);
-	d->marker = false;
-	if (d->closePlusOne != 0) { d->marker = true; PlayDoorUnique(*d, (int)d->closePlusOne - 1); }
-	d->phase = closing ? 2 : 0;
+	h.target = vol;                                                               // :879
+	const int32_t evol = (mode == 1) ? SfxLoopStartVolume(vol, h.range) : vol;   // :880-885
+	if (!RowPlayable(h.row)) { S.dropNoSample++; h = Handle(); return false; }   // :887-888
+	h.used = true;
+	h.loops = (mode == 1);
+	if (!StartChannel(h, evol, true)) { h = Handle(); return false; }
+	if (mode == 0) flags &= 0x7f;                                                 // :891
+	return true;
 }
 
-void SoundDoorOpened(int polyTag, uint16_t openPlusOne, uint16_t closePlusOne, uint16_t shutPlusOne)
-{
-	if (S.level == nullptr) return;
-	{
-		// what the door's swing record keeps for its whole life (its +0x26 / +0x28), for a toggle after the tracker
-		// has let it go (a door standing open for good)
-		FPolyObj *p0 = S.level->GetPolyobj(polyTag);
-		DoorSound k;
-		k.tag = polyTag;
-		k.closePlusOne = closePlusOne;
-		k.shutPlusOne = shutPlusOne;
-		k.startAngle = p0 != nullptr ? p0->Angle.Degrees() : 0.;
-		k.x = p0 != nullptr ? (int)floor(p0->StartSpot.pos.X) : 0;
-		k.y = p0 != nullptr ? (int)floor(p0->StartSpot.pos.Y) : 0;
-		bool have = false;
-		for (DoorSound &e : S.known) if (e.tag == polyTag) { have = true; break; }
-		if (!have) S.known.push_back(k);
-	}
-	FPolyObj *po = S.level->GetPolyobj(polyTag);
-	if (po == nullptr) return;
-	for (const DoorSound &d : S.doors) if (d.tag == polyTag) return;    // already swinging
+void SoundSetDoorIdReader(uint16_t (*idOf)(int emitter)) { S.doorIdOf = idOf; }
 
-	DoorSound d;
-	d.tag = polyTag;
-	d.closePlusOne = closePlusOne;
-	d.shutPlusOne = shutPlusOne;
-	// Called after the swing is registered and before it has moved, so the
-	// angle now is the closed one.
-	d.startAngle = po->Angle.Degrees();
-	d.x = (int)floor(po->StartSpot.pos.X);
-	d.y = (int)floor(po->StartSpot.pos.Y);
-	if (openPlusOne != 0)                                // doors.c:628-634
-	{
-		d.marker = true;
-		PlayDoorUnique(d, (int)openPlusOne - 1);
-	}
-	S.doors.push_back(d);
+// stop_sound_by_id (audio.c:581-597): the first record whose emitter's word +6 is `id`, stopped and cleared. Read
+// live, as the original reads its handle's header pointer: a door record the pool has since shifted (doors.c
+// 1005-1029) answers with whatever now sits there. Door emitters only: a map node's header has no such word in this
+// port, and the door ids are 0xef00-0xefff (alloc_door_record, doors.c:630-633).
+bool SoundDoorStopById(uint16_t id)
+{
+	if (S.doorIdOf == nullptr) return false;
+	for (Handle &h : S.handles)
+		if (h.used && h.kind == EMIT_DOOR && S.doorIdOf(h.emitter) == id) { Release(h); return true; }
+	return false;
+}
+
+// mark_sound_handle_by_id (renderer.c:11594-11605): the first such record's dword +8 (its last distance squared) set
+// to 0x7f00, so update_active_sounds recomputes its volume (audio.c:1030-1034).
+bool SoundDoorMarkById(uint16_t id)
+{
+	if (S.doorIdOf == nullptr) return false;
+	for (Handle &h : S.handles)
+		if (h.used && h.kind == EMIT_DOOR && S.doorIdOf(h.emitter) == id) { h.dist2 = 0x7f00; return true; }
+	return false;
 }
 
 //==========================================================================

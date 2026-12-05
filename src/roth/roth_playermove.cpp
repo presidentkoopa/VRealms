@@ -1296,9 +1296,10 @@ void PlayerMove::GatherNearby()
 		const uint8_t flag = E8(key + 0x16);
 		if (flag & 1)
 		{
-			// find_door_by_sector / find_next_door: every door record keyed by this sector, pool order
+			// find_door_by_sector / find_next_door: every door record whose +0x10 or +0 is this sector, pool order
+			// (doors.c:56-104; door_gather_sector, :390-404)
 			for (size_t i = 0; i < doors.size(); i++)
-				if (doors[i].sector == key) work.push_back({ 1, (uint32_t)i });
+				if (doors[i].sectorB == key || doors[i].sector == key) work.push_back({ 1, (uint32_t)i });
 		}
 		if (flag & 2)
 		{

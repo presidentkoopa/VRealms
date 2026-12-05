@@ -49,7 +49,7 @@ struct LogCallees : roth::DoorCallees
 	}
 	void PlayWorldSoundAtPos(uint32_t e, uint32_t param) override { add("WORLD %x %u;", e, (int)(param & 0xffff), 0, 2); }
 	void StopSoundById(uint32_t id) override { add("STOP %u;", id & 0xffff); }
-	void PlayEntitySound(uint32_t id, int16_t x, int16_t y) override { add("ENT %u %d %d;", id & 0xffff, x, y, 3); }
+	void PlayEntitySound(uint32_t rec, uint32_t id, int16_t x, int16_t y) override { (void)rec; add("ENT %u %d %d;", id & 0xffff, x, y, 3); }
 	void MarkSoundHandleById(uint32_t id) override { add("MARK %u;", id & 0xffff); }
 	void DoorCallback(uint32_t target, uint32_t rec, uint32_t mode) override { (void)rec; (void)mode; add("CALLBACK %x;", target); }
 };

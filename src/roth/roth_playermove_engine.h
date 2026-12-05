@@ -51,6 +51,12 @@ bool PlayerMoveOriginalPose(int engineSector, const DVector3 &pos, DAngle yaw, i
 void PlayerMoveToOriginal(int engineSector, double ex, double ey, double &ox, double &oy);
 bool PlayerMoveOriginalNow(int &x, int &y, int &z, int &angle, int &sectorOffset);
 bool PlayerMoveFromOriginal(int x, int y, int z, double &ex, double &ey, int &engineSector, int &sectorOffset);
+bool PlayerMoveDoorWorld(uint8_t *&fs, size_t &fsSize, const uint8_t *&gs, size_t &gsSize,
+	int16_t &x, int16_t &y, int16_t &z, uint16_t &sector);
+bool PlayerMoveToEngine(int engineSector, double ox, double oy, double &ex, double &ey);
+uint16_t PlayerMoveSectorOffsetOf(int engineSector);
+int PlayerMoveSectorIndexOf(uint16_t offset);
+uint16_t PlayerMoveFaceOffset(int faceIndex);
 // VR_ApplyRenderMove: a roomscale step (through the original's collision) or a teleport.
 // Returns false when the port does not own the player (the engine's own path runs).
 bool PlayerMoveRenderMove(player_t *player, bool teleport, double dx, double dy);
