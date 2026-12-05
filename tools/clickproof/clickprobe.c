@@ -123,6 +123,10 @@ static void on_frame(const struct roth_api_v1 *api)
 		for (int i = 0; i < 512; i++) { int v = (int16_t)RAM->u16(0x72080 + 2 * i); if (v > mx) mx = v; }
 		fprintf(g_out, "SCALES w6 %u (+0x10 %u) w8 %u perspective %u\n", RAM->u32(0x85270 + 0xc), RAM->u32(0x85270 + 0x10),
 			RAM->u32(0x85270 + 0x14), RAM->u32(0x85288));
+		/* the door pool's vertex template (init_door_pool, doors.c:140-180: canon 0x724c8, 20 words) */
+		fprintf(g_out, "DOORTPL");
+		for (int i = 0; i < 20; i++) fprintf(g_out, " %d", (int16_t)RAM->u16(0x724c8 + 2 * i));
+		fprintf(g_out, "\n");
 		fprintf(g_out, "SINE peak %d, [0] %d [64] %d [128] %d\n", mx, (int16_t)RAM->u16(0x72080), (int16_t)RAM->u16(0x72080 + 128),
 			(int16_t)RAM->u16(0x72080 + 256));
 	}
