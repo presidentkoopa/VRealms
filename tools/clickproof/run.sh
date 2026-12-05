@@ -8,14 +8,21 @@
 # 3. compare.py compares the port's roth_proof_dump lines with the original's, label by label, and the pose of
 #    every click; scancompare.py the roth_scan sweeps (tools/claude_bridge/cfg/scan_proof.cfg), cell by cell.
 #
-# Env: ROTHC (the built ROTH.C engine, default /home/claude/oracle_build/rothc/roth_c/roth),
-#      ROTHC_SDK (its sdk/include), ROTH_INSTALL (the retail install, holding ROTH/ and DATA/),
+# Env: ORACLE (setup_oracle.sh's build, default $HOME/oracle_build/rothc), ROTHC / ROTHC_SDK (its binary and
+#      sdk/include, by default inside ORACLE), ROTH_INSTALL (the retail install, holding ROTH/ and DATA/),
 #      CLICK_WORK (scratch, default /tmp/clickproof; nothing is written into the repo).
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 PORTLOG=$(realpath "${1:?usage: run.sh <port log>}")
-ROTHC=${ROTHC:-/home/claude/oracle_build/rothc/roth_c/roth}
-SDK=${ROTHC_SDK:-/home/claude/oracle_build/rothc/sdk/include}
+ORACLE=${ORACLE:-$HOME/oracle_build/rothc}
+ROTHC=${ROTHC:-$ORACLE/roth_c/roth}
+SDK=${ROTHC_SDK:-$ORACLE/sdk/include}
+# NO DRIFT: the oracle must be built from the ROTH.C commit this repo pins (setup_oracle.sh writes it to PINNED).
+REPO=$(cd "$HERE/../.." && pwd)
+PIN=$(git -C "$REPO" ls-tree HEAD reference/ROTH.C | awk '{print $3}')
+if [ ! -f "$ORACLE/PINNED" ] || [ "$(cat "$ORACLE/PINNED")" != "$PIN" ]; then
+	echo "the oracle at $ORACLE is not built from the pinned ROTH.C $PIN: run tools/clickproof/setup_oracle.sh"; exit 3
+fi
 INST=${ROTH_INSTALL:-"/mnt/user-data/uploads/Realms of the Haunting"}
 WORK=${CLICK_WORK:-/tmp/clickproof}
 G=$WORK/game

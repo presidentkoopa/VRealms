@@ -50,6 +50,9 @@ read old code there only as a reference, and say so when you do.
 - `reference/ROTH.C` and `reference/roth-editor`: submodules pinned to the commits the port is checked against. On the
   owner's PC the working copies are `E:\DOOMWork\VRealms\tools\ROTH.C` and `E:\DOOMWork\VRealms\tools\roth-editor`.
 - `E:\DOOMWork\_oracle`: the original engine running, for differential tests.
+- The cloud session's oracle (ROTH.C headless, what `tools/clickproof` diffs against) is rebuilt from the pinned
+  `reference/ROTH.C` and the retail install by `tools/clickproof/setup_oracle.sh`; it names any install file
+  missing. `run.sh` refuses an oracle not built from the pinned commit. Never diff against a hand-built one.
 - The bridge: `E:\DOOMWork\tools\claude_bridge_remaroth` (requests in, responses out; build, run, git). It works only
   while its window is open on the owner's PC.
 - Build outputs are never committed.
