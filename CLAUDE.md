@@ -24,6 +24,12 @@ read old code there only as a reference, and say so when you do.
      works end to end, never instead of it.
   5. **Every report says, against the design:** what was built, how it was verified, and what is still not done. Small
      tasks are never reported as progress on the game.
+  6. **A proof's pass mark is written before the run, and met means stop (2026-12-05: hours went into 1-3 angle units
+     between the test rig and the oracle after the doors already matched on the same tic).** A gap that lives in the
+     test rig (tic alignment, frame rate) and not in the game is written down as "not done" and left. It is never
+     chased in place of the next design item.
+  7. **An hour on one item with nothing new that the player would see or the design needs: report to the owner
+     unasked**, saying what is done, what is blocking and the next step, and then carry on with that step.
 - His word about his own project outranks any document. Never tell him what his problem is. Never ask him for reports,
   lists or homework: get facts from the repo and from runs. Never hand him small patches to try: build and verify
   through the bridge and show finished work.
