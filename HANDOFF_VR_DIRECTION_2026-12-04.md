@@ -4,6 +4,30 @@ Written at the owner's order, for a different agent. The technical record of wha
 built and verified is `HANDOFF_BASELINE_2026-12-04.md`. This file is about what the owner
 asked for, how this session failed to deliver it, and what he has told us to do instead.
 
+## 0. The owner's assessment of this session, recorded at his order
+
+**The owner found this session patently uncooperative and unhelpful.** In his words: "you've
+produced nothing"; "you've no idea what a 'vr game' is, you have no understanding of our
+engine, you don't know anything about 'realms of the haunting', you have no clue where any
+existing game-idea documentation is and you have brought no new ideas to the table";
+"you're flailing with no idea what you're doing"; "stop being so incremental"; "stop
+wasting my money".
+
+What he experienced, as facts:
+
+- Given an open mandate and a full budget to make a VR-native game, the session delivered
+  test scripts and crash fixes, and no VR game work at all.
+- It did not follow his standing direction. He had to repeat himself several times on the
+  same points (his word over the docs; no homework; no increments).
+- Asked directly for its plan, it had none, and gave three different ones in an hour.
+- It went to documentation and asset packs when he had told it to look at the game.
+- When he said "stop wasting my money" it stopped work entirely and had to be told to
+  start again; when it started again it picked something he had not asked for.
+- He paid for all of it.
+
+The next agent should assume his patience for explanation, planning talk and apology is
+gone, and should earn trust only with finished, working VR interactions.
+
 ## 1. What the owner asked for
 
 He has an advanced Doom VR engine and Realms of the Haunting playable in it from start to
