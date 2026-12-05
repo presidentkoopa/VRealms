@@ -255,18 +255,6 @@ void Resync(AActor *mo)
 	Printf("[roth_move] taken from the pawn: x=%d y=%d z=%d angle=%u sector %d\n", ix, iy, iz, pm.angle, pm.SectorIndex(pm.sector));
 }
 
-bool PlayerMoveOriginalPose(int engineSector, const DVector3 &pos, DAngle yaw, int &x, int &y, int &z, int &angle, int &sectorOffset)
-{
-	PlayerMove &pm = g_move.pm;
-	double ox, oy;
-	ToOriginal(engineSector, pos.X, pos.Y, ox, oy);
-	x = (int)floor(ox); y = (int)floor(oy); z = (int)floor(pos.Z);
-	const uint16_t hint = (engineSector >= 0 && engineSector < pm.SectorCount()) ? pm.SectorOffset(engineSector) : 0;
-	sectorOffset = pm.Locate(W16(x), W16(y), W16(z), hint);
-	angle = (int)floor((yaw.Degrees() - 90.) * 512. / 360.) & 0x1ff;
-	return sectorOffset != 0;
-}
-
 void WritePawn(AActor *mo, bool teleported)
 {
 	PlayerMove &pm = g_move.pm;
@@ -516,6 +504,18 @@ void PlayerMoveTick(FLevelLocals *level)
 			pm.SectorIndex(pm.sector), pm.height, pm.camHeight, pm.fallState, pm.fallAccum, pm.jumpPhase, pm.crouchMode, g_move.held,
 			(int)PlayerHealth());
 	}
+}
+
+bool PlayerMoveOriginalPose(int engineSector, const DVector3 &pos, DAngle yaw, int &x, int &y, int &z, int &angle, int &sectorOffset)
+{
+	PlayerMove &pm = g_move.pm;
+	double ox, oy;
+	ToOriginal(engineSector, pos.X, pos.Y, ox, oy);
+	x = (int)floor(ox); y = (int)floor(oy); z = (int)floor(pos.Z);
+	const uint16_t hint = (engineSector >= 0 && engineSector < pm.SectorCount()) ? pm.SectorOffset(engineSector) : 0;
+	sectorOffset = pm.Locate(W16(x), W16(y), W16(z), hint);
+	angle = (int)floor((yaw.Degrees() - 90.) * 512. / 360.) & 0x1ff;
+	return sectorOffset != 0;
 }
 
 } // namespace roth
