@@ -6,8 +6,8 @@
  * new game's text line answered), then plays a script, one line per step:
  *     <frame> pose <x> <y> <z> <angle512> <sectorOffset> <pitch>   pin the player there (every frame
  *                                                                  until the next pose)
- *     <frame> click primary|secondary                              one press of that mouse button at
- *                                                                  the 3D view's centre
+ *     <frame> click primary|secondary                              one press giving that edge (examine /
+ *                                                                  use) at the 3D view's centre
  *     <frame> dump <label>                                         the inventory, both hands, the flags
  *     <frame> quit
  * <frame> is the PORT's tic (35 a second, two of the original's 70 Hz ticks): a step runs on the first
@@ -88,6 +88,23 @@ static void dump(const char *label)
 	fflush(g_out);
 }
 
+/* What the original sees just before a click: where the player really is (read back, not the script's
+ * numbers), the cursor type the last no-edge frame classified (0x7e932), and the hit record that
+ * render_world_view leaves at 0x90a48 (byte 1 = what the cursor ray hit). */
+static void state(void)
+{
+	fprintf(g_out, "  at %d %d %d angle %d sec %d pitch %d | cursor %u | hit",
+		(int16_t)RAM->u16(A_X), (int16_t)RAM->u16(A_Y), (int16_t)RAM->u16(A_Z), RAM->u16(A_ANGLE),
+		RAM->u16(A_SECTOR), (int32_t)RAM->u32(A_PITCH), RAM->u8(0x7e932));
+	for (int i = 0; i < 8; i++) fprintf(g_out, " %02x", RAM->u8(0x90a48 + i));
+	uint32_t def = RAM->u32(0x90a48 + 0xe);
+	fprintf(g_out, " | face %u sec %u dist %d", RAM->u16(0x90a48 + 8), RAM->u16(0x90a48 + 0xa), (int32_t)RAM->u32(0x90a48 + 0x20));
+	if (RAM->u8(0x90a48 + 1) == 4 && def)
+		fprintf(g_out, " def id %u flags9 %02x", *(volatile uint16_t *)(uintptr_t)(def + 4), *(volatile uint8_t *)(uintptr_t)(def + 9));
+	fprintf(g_out, " | pickuplock %u swap %u | view %d,%d %dx%d centre %d,%d\n", RAM->u8(0x7fd84), RAM->u32(0x7feb8), RAM->u32(A_VIEW_X), RAM->u32(A_VIEW_Y), RAM->u32(A_VIEW_W), RAM->u32(A_VIEW_H), (int16_t)RAM->u16(0x90a70), (int16_t)RAM->u16(0x90a72));
+	fflush(g_out);
+}
+
 static void on_frame(const struct roth_api_v1 *api)
 {
 	(void)api;
@@ -109,6 +126,7 @@ static void on_frame(const struct roth_api_v1 *api)
 			g_press = !strcmp(s->label, "primary") ? 1 : 2;
 			int x, y; cx(&x, &y);
 			fprintf(g_out, "T %d click %s at %d,%d\n", g_now, s->label, x, y);
+			state();
 		}
 		else if (!strcmp(s->verb, "dump")) dump(s->label);
 		else if (!strcmp(s->verb, "quit")) { fprintf(g_out, "END\n"); fclose(g_out); g_out = NULL; exit(0); }
@@ -128,7 +146,18 @@ static void on_mouse(const struct roth_api_v1 *api, struct roth_mouse_poll_v1 *m
 	if (mp->ax == 3)
 	{
 		mp->ebx &= ~0xffffu;
-		if (g_press) { mp->ebx |= (uint32_t)g_press; g_press = 0; }
+		if (g_press)
+		{
+			/* g_press is the LOGICAL edge (1 primary, 2 secondary). poll_mouse_input (input.c:851-858)
+			 * remaps the physical buttons when the swap dword 0x7feb8 is set, which the original's boot
+			 * sets by default (set_default_mouse_button_swap, game_core.c:285): physical left -> the
+			 * secondary edge, physical right -> the primary edge. Press the physical button that gives
+			 * the logical edge under the swap as it stands. */
+			uint32_t phys = g_press;
+			if (RAM->u32(0x7feb8) != 0) phys = g_press == 2 ? 1u : 2u;
+			mp->ebx |= phys;
+			g_press = 0;
+		}
 	}
 	else if (mp->ax == 0xb) { mp->ecx &= ~0xffffu; mp->edx &= ~0xffffu; }   /* the cursor never moves */
 }
@@ -181,6 +210,14 @@ static int32_t ROTH_CDECL w_exec_chain(struct roth_chain *c, const struct roth_a
 	return roth_next_execute_command_chain(c, edi);
 }
 
+static uint32_t ROTH_CDECL w_givedb(struct roth_chain *c, const struct roth_api_v1 *api, uint32_t eax, uint32_t edx)
+{
+	(void)api;
+	uint32_t r = roth_next_give_item_by_dbase_id(c, eax, edx);
+	if (g_out) fprintf(g_out, "T %d give_item_by_dbase_id %u -> %u\n", g_now, eax, r);
+	return r;
+}
+
 static void reg(const struct roth_api_v1 *api, struct roth_registrar_v1 *r)
 {
 	(void)api;
@@ -192,6 +229,7 @@ static void reg(const struct roth_api_v1 *api, struct roth_registrar_v1 *r)
 	roth_override(r, ROTH_FN_eval_dialogue_record_by_id, w_eval, 100);
 	roth_override(r, ROTH_FN_toggle_door_open_state, w_door, 100);
 	roth_override(r, ROTH_FN_execute_command_chain, w_exec_chain, 100);
+	roth_override(r, ROTH_FN_give_item_by_dbase_id, w_givedb, 100);
 }
 
 static void on_load(const struct roth_api_v1 *api)

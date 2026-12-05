@@ -7563,8 +7563,9 @@ static ETraceStatus PickScanCallback(FTraceResults &res, void *data)
 	return TRACE_Continue;
 }
 
-void ObjectPickBox(AActor *mo, DVector3 &lo, DVector3 &hi)
+bool ObjectPickBox(AActor *mo, DVector3 &lo, DVector3 &hi)
 {
+	bool picture = false;
 	const DVector2 picScale = mo->Scale;
 	const double picZ = mo->Z();
 	double half = mo->radius, bottom = picZ, top = picZ + mo->Height;
@@ -7580,10 +7581,12 @@ void ObjectPickBox(AActor *mo, DVector3 &lo, DVector3 &hi)
 			top = picZ + tex->GetDisplayTopOffset() * sy + mo->SpriteOffset.Y;
 			bottom = top - tex->GetDisplayHeight() * sy;
 			if (top < bottom) std::swap(top, bottom);
+			picture = true;
 		}
 	}
 	lo = DVector3(mo->X() - half, mo->Y() - half, bottom);
 	hi = DVector3(mo->X() + half, mo->Y() + half, top);
+	return picture;
 }
 
 // Slab test: where the ray first enters the box (0 when it starts inside).
@@ -7601,6 +7604,41 @@ static bool RayBox(const DVector3 &o, const DVector3 &d, const DVector3 &lo, con
 	}
 	t = t0;
 	return true;
+}
+
+// THE ORIGINAL'S OBJECT IS A FLAT PICTURE at the object's own place: a camera-facing one is drawn at the depth of
+// its centre, square to the view (E/renderer.c, the sprite projection), and a fixed-angle one (renderType bit 7) as a
+// vertical quad whose normal is its bearing (renderer.c:6095-6147; RF_WALLSPRITE here, roth_objects.cpp). So the ray
+// meets it on that plane, within the picture's width and height -- never on a box as deep as the picture is wide.
+// The box let a wide picture hung just behind a wall poke through it: chapter 1's #348 in STUDY1 stands 14 units
+// behind the one-sided face at file offset 33230 (y 3320), its box entered the ray 7 units before the face did, and
+// the port examined what the original's ray, stopping on the face at depth 274, never reaches (tools/clickproof,
+// 2026-12-05). On the plane, the hit's depth is the picture's own, which is the depth the original's record carries
+// (2z + 64, z the centre's distance along the view) and its reach gate (0x258) reads. A facing picture faces the
+// RAY's horizontal direction: for the centre ray that is the view, for a hand's ray it is the hand's line of sight.
+// Still coarser than the original (the first OPAQUE texel, renderer.c:3261-3283): the picture's whole rectangle,
+// centred on the object. A mesh (no picture) is its box.
+static bool RayObject(const DVector3 &o, const DVector3 &d, AActor *mo, double &t)
+{
+	DVector3 lo, hi;
+	if (!ObjectPickBox(mo, lo, hi)) return RayBox(o, d, lo, hi, t);
+	DVector2 n;
+	if ((mo->renderflags & RF_SPRITETYPEMASK) == RF_WALLSPRITE) n = mo->Angles.Yaw.ToVector(1.0);
+	else
+	{
+		const double len = d.XY().Length();
+		if (len < 1e-9) return RayBox(o, d, lo, hi, t);   // straight up or down: no facing plane
+		n = d.XY() / len;
+	}
+	const double denom = d.XY() | n;
+	if (fabs(denom) < 1e-9) return false;                 // edge-on to a fixed-angle picture
+	const DVector2 c = mo->Pos().XY();
+	t = ((c - o.XY()) | n) / denom;
+	if (t < 0) return false;
+	const DVector3 p = o + d * t;
+	const double half = (hi.X - lo.X) * 0.5;
+	const double lateral = (p.XY() - c) | DVector2(-n.Y, n.X);
+	return fabs(lateral) <= half && p.Z >= lo.Z && p.Z <= hi.Z;
 }
 
 bool PickFrom(AActor *who, const DVector3 &start, const DVector3 &dir,
@@ -7635,8 +7673,8 @@ bool PickFrom(AActor *who, const DVector3 &start, const DVector3 &dir,
 	// floor behind it. Each object's actor is a box: its sprite's rectangle
 	// (width and height times its scale, hung from its top offset) or, for a
 	// mesh, its radius and height. The original picks the first OPAQUE texel
-	// of the sprite (E/renderer.c:3261-3283); a box is coarser than that, and
-	// says so here rather than claiming the texel test.
+	// of the sprite (E/renderer.c:3261-3283); the picture's rectangle on its
+	// plane is coarser than that (RayObject says how).
 	const double objLimit = std::min({ range, scan.firstSurface, scan.found ? scan.best.dist : 1e18 });
 	{
 		double bestT = objLimit;
@@ -7655,10 +7693,8 @@ bool PickFrom(AActor *who, const DVector3 &start, const DVector3 &dir,
 					if (along < -384.0 || along > objLimit + 384.0) continue;
 					if ((rel - dir * along).LengthSquared() > 384.0 * 384.0) continue;
 				}
-				DVector3 lo, hi;
-				ObjectPickBox(mo, lo, hi);
 				double t;
-				if (RayBox(start, dir, lo, hi, t) && t >= 0 && t < bestT) { bestT = t; bestMo = mo; }
+				if (RayObject(start, dir, mo, t) && t >= 0 && t < bestT) { bestT = t; bestMo = mo; }
 			}
 		if (bestMo != nullptr)
 		{

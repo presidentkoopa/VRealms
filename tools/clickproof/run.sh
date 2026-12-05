@@ -20,7 +20,7 @@ WORK=${CLICK_WORK:-/tmp/clickproof}
 G=$WORK/game
 rm -rf "$G"; mkdir -p "$G/mods/clickprobe" "$G/DATA" "$G/M"
 for f in ROTH.INI ROTH.RES DBASE100.DAT DBASE200.DAT DBASE400.DAT; do ln -sf "$INST/ROTH/$f" "$G/$f"; done
-ln -sf "$INST/DATA/DBASE300.DAT" "$G/DBASE300.DAT"
+for f in DBASE300.DAT DBASE500.DAT; do ln -sf "$INST/DATA/$f" "$G/$f"; done   # DBASE500: speech, opened by prime_voice_clip
 for f in "$INST"/ROTH/DATA/*; do ln -sf "$f" "$G/DATA/"; done
 for f in FILELIST.TXT FX22.SFX; do [ -e "$INST/DATA/DATA/$f" ] && ln -sf "$INST/DATA/DATA/$f" "$G/DATA/$f"; done
 for f in "$INST"/ROTH/M/*; do ln -sf "$f" "$G/M/"; done

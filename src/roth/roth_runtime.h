@@ -344,11 +344,12 @@ struct Pick
 bool PickFrom(AActor *who, const DVector3 &start, const DVector3 &dir,
 	double range, Pick &out);
 
-// The box a Realms object's actor is picked and reached by: its sprite's
+// The extent a Realms object's actor is picked and reached by: its sprite's
 // rectangle (width and height times its scale, hung from its top offset), or
-// for a mesh its radius and height. The original picks opaque texels; this is
-// coarser and says so (PickFrom).
-void ObjectPickBox(AActor *mo, DVector3 &lo, DVector3 &hi);
+// for a mesh its radius and height. True for a sprite: then the pick meets it
+// on its picture's plane, not this box (RayObject, roth_runtime.cpp). The
+// original picks opaque texels; this is coarser and says so (PickFrom).
+bool ObjectPickBox(AActor *mo, DVector3 &lo, DVector3 &hi);
 
 // The running level's object record (sector, index) as the logic holds it now -- its art word, its id --
 // for presentation that must read the original's state (roth_candles.cpp). Null outside a level or range.
