@@ -27,7 +27,7 @@ The owner's standing orders this design obeys (CLAUDE.md):
   the flat game never gets it.
 
 Status words: **new** (to build), **old** (built on `baseline`, removed on this branch, readable there as reference
-only), **decide** (the owner's call, §20), **deviation** (a named change to the original's design for VR, §14a), **bug** (a fault in the current 1:1 base, §17).
+only), **decided** (the owner's answer, §20), **deviation** (a named change to the original's design for VR, §14a), **bug** (a fault in the current 1:1 base, §17).
 
 ---
 
@@ -67,9 +67,9 @@ against 40 kill units in the census.
    the latch starts to draw, the match head touches the wick). That is when the original decides yes or no. The rest
    of the motion shows its answer: the key turns, or it stops dead. The original has no way to ask "would you accept
    this?" without running it (fidelity review §6.5).
-3. **Light is gameplay, and you are never blind.** The house is dark and you carry your light, but the lamp is never
-   lost. The original always lights a dark room around you. Only the cone at your eyes is replaced by a lamp in your
-   hand (§10).
+3. **Light is gameplay.** The house is dark and you carry your light. The original's cone at your eyes is replaced
+   by a lamp in your hand (§10). The lamp is never lost, but with deviation V7 it burns oil and can run dry. Matches
+   never run out, so there is always a flame to be had.
 4. **What you hold is what you use.** The original has two hands, not one: a selected item and an equipped weapon
    (inventory.c:484-492). VR maps onto both, and the original's silent auto-select is handled explicitly (§4, C2-C3).
 5. **One act, one call.** Each finished physical act ends in exactly one of the original's calls. A partial act calls
@@ -131,6 +131,18 @@ Every chapter gets one page before it is built. The page lists:
 
 The owner's headset pass checks each chapter against its page.
 
+### 3.4 Survival horror (owner, 2026-12-05: "this game will be easy as fuck in vr")
+Hands, aim and stereo make a 1996 mouse game easier, and the enemies are not to be touched. Pressure therefore comes
+from what the player carries and handles:
+- **Light is scarce** (V7): oil runs down, refills are placed, matches are the last resort.
+- **Ammunition is physical** (V6): a pouch of four magazines, a box to refill from by hand, reloads that take real
+  time under pressure.
+- **Hands are full:** the lamp, the weapon and the act in front of you compete for two hands (§1).
+- **No HUD:** health on the cuff, ammo in the gun, nothing floating (§9).
+
+All of it is tuned in the owner's headset pass of chapters 1-2 (§18 step 11): the oil per can, can placement, pouch
+size and burn rate are data in the `.vri` files, never constants in code.
+
 ## 4. The contract between the VR layer and the original
 
 The original's logic is the only authority over game state. The VR layer is an input device and a view. Nothing VR
@@ -153,10 +165,10 @@ original's state.
   - Gives re-select or equip (inventory.c:418-434). Removes clear hands (:246-268). RAW 0x42 hides everything and
     empties both hands (raw_commands.c:4940). VR follows each one after the call.
 - **C3. Auto-select.** When a test needs a carried item that isn't in hand, the original moves it into the hand,
-  stops the chain and plays no refusal line (inventory.c:493-503, raw_commands.c:4651). **Recommended:** turn on the
-  original's own easy-select option (input.c:520-526; the port's `Inventory::SetEasySelect` has no caller yet).
-  Every test then sees only what is held, refusal lines play, and the flat oracle runs with the same option. The
-  alternative keeps auto-select and pops the item into the quick slot with a cue. **decide**.
+  stops the chain and plays no refusal line (inventory.c:493-503, raw_commands.c:4651). **Decided (owner,
+  2026-12-05):** VR turns on the original's own easy-select option (input.c:520-526; the port's
+  `Inventory::SetEasySelect` has no caller yet). Every test then sees only what is held, refusal lines play, and the
+  flat oracle runs with the same option for the diff. It is not a player setting.
 - **C4. One commit, one entry.** Every VR action calls exactly one of these entries, all already in `src/roth`:
 
   | VR act | entry |
@@ -268,9 +280,16 @@ The census (`tools/chapter_census`) sorts every scripted unit into kinds. Design
 - **Grip poses per type**, not per object: pinch (match, key, page corner), wrap (handle, lever, staff), palm (orb,
   plate), cup (vial). The finger-pose engine is still on this branch (`vr_handpose_math.h`); the pose library is
   content on top of it.
-- **Gloves with coat cuffs, and a coat front and belt when you look down.** No arms at first: bad IK elbows break
-  presence more than no arms do, and Alyx shipped without them. Arms with IK are revisited only with a real rig.
-  **decide**.
+- **A whole body (owner, 2026-12-05: "whole body, look at RS Avatar, our engine supports it").** The full-body
+  system already exists in the owner's UZDXREMA engine (`E:\DOOMWork\UZDXREMA\src\r_data`: `vr_body`, `vr_armik`,
+  `vr_armsolver`, `vr_avatar`, `vr_avatar_pose`, `vr_rig`, `vr_bodyinfer`, with `vr_rig_selftest`), worked out with the
+  RS_Avatar pack (`E:\DOOMWork\RS_Avatar`, its `IK_HISTORY_AND_PHYSICAL_HANDS.md` and body-fix notes). It is **ported**
+  onto this branch under the porting rule, with its self-test, not rewritten. This branch already has the finger
+  half (`vr_handpose_math.h` cites `vr_avatar_pose.cpp`).
+- **The model: Adam Randall.** A human body in Adam's clothes as the game shows them: a canvas coat over an olive-green
+  shirt. **The coat opens:** it is rigged with panels per side (front, side-front, side-back, back, plus the pocket
+  flaps), so one hand can hold a side open while the other reaches into the lining. That makes the owner's triptych
+  coat (§8.2) real. The model must carry a licence that allows it: a ripped game asset does not (§16).
 - **Height and scale.** The world is at true scale. The metre comes from the player's measured head height
   (`rothmap.cpp:590-610`; the old 93.5 units-per-metre figure is history). Option: offset to Adam's 1.54 m eye. In VR
   the world is stretched vertically ×1.1462 (`rothmap.cpp:1292`), and physics runs in true metres.
@@ -432,8 +451,8 @@ head yaw, so a holster doesn't spin when you look over your shoulder:
 | inside chest pocket | **the journal** (§8.4) |
 | left coat pocket | **the satchel** (§8.3) |
 
-Left-handed play mirrors every slot. The visible coat that opens like a triptych (the owner's idea) waits on a body
-asset (§16).
+Left-handed play mirrors every slot. With the whole body (§6.1) the coat is visible and opens like a triptych (the owner's idea):
+grip a lapel and swing the side open, and the inside pockets are there.
 
 ### 8.3 The satchel (categories 0 and 3: objects and artefacts)
 - Pull it from the left pocket and it **hangs open from the shoulder strap at hip height**. No hand holds it, so the
@@ -498,7 +517,9 @@ Interaction side here; the rendering side is in §10.
   - **on the hip hook:** a weaker, wider pool that lets you walk, fight and read at 30 cm;
   - **set down on a surface:** lights the room from there, until you walk away. Then it is back on the hook, lit.
 
-  Its wick wheel (a Dial) turns it down to out, and a match relights it.
+  Its wick wheel (a Dial) turns it down to out, and a match relights it. **With deviation V7 the lamp burns oil**
+  (§14a): it runs down, it gutters, and it is refilled from oil cans found in the house. Matches never run out, so you
+  are never left with nothing.
 - **The matchbox** is never consumed (i16 has no blocks; six @hand tests use it). Matches are unlimited. Strike: any
   fast stroke of the match head across the box's side, within 3 cm. A one-handed option strikes with the thumb. A
   match burns 20 s and gutters, and the flame leans as you move. A lit match counts as i16 for the original's tests
@@ -557,16 +578,19 @@ original's hit.
 - **Ammo is the original's, exactly.** A firearm's loaded count is its slot quantity. When it can't pay for a shot,
   the original consumes **one whole ammo item** and adds its count (weapon_combat.c:795-818). There are no loose Colt
   rounds and no partial magazines.
-  - **Reload = one act per ammo item, on empty.** The Colt's slide locks back on empty, which is what an M1911 does
-    and exactly the original's "can't pay". Press the release, the empty magazine drops, take a magazine from the
-    chest pouch, seat it, and the slide closes. Seating it is the original's consumption, moved from the trigger
-    pull to the moment the hand completes the act. The counts are identical.
+  - **Base (all deviations off): one act per ammo item, on empty.** The Colt's slide locks back on empty, which is
+    exactly the original's "can't pay". Press the release, the empty magazine drops, seat a magazine from the chest
+    pouch, and the slide closes. The counts are identical.
+  - **Ultra-real (deviation V6, on by default, owner 2026-12-05):** every magazine is a real object holding real
+    rounds. Reload whenever you like, and a part-used magazine goes back into the pouch with its rounds. The pouch
+    holds 4 magazines. Every other round you pick up goes into a cartridge box in the satchel, and you refill
+    magazines from it by hand, round by round, when it's quiet. **No round is created or lost:** at every moment the
+    total (loaded + in magazines + in the box) equals what the original's count would be. A dropped magazine returns
+    to the pouch with its rounds (C11).
   - The shotgun takes one loading act per Cartridges item (i48). Which act depends on the gun its close-up film shows
     (*verify*).
-  - **I am overruling the owner's earlier idea of loading rounds one by one** (version 1 §6.9). The original has no
-    rounds to load. A dropped half-full magazine would lose rounds the original keeps. And round-by-round loading,
-    dozens of times over 20 hours, is the most cited tedium in VR shooters. If he still wants it, it can be a ritual
-    outside combat that changes nothing, labelled as such. **decide**.
+  - Round-by-round loading lives only in the quiet refill from the box, never in the middle of a fight, so it reads
+    as survival-horror upkeep rather than tedium.
 - **Aim is where the barrel points.** The muzzle ray feeds the original's aim, and the damage maths is untouched.
   Shooting round a corner with the hand while the body hides is deviation V3 (§14a).
 - **The fire lock is the rhythm.** Every weapon's lock (`g_weapon_fire_lock`) is shown, never hidden or overridden:
@@ -605,7 +629,7 @@ The original saves anywhere: a quicksave and quickload, plus nine named slots wi
 - A save first cancels uncommitted interactions (C11).
 - VR adds only cosmetic coat layout to a save. On load, the hands and quick slot are rebuilt from the selected item
   and the equipped weapon (C2).
-- **Autosave at each chapter card**, in a VR-only file that never overwrites a player's slot. **decide**.
+- **Autosave at each chapter card** (owner, 2026-12-05), in a VR-only file that never overwrites a player's slot.
 
 ### 8.12 Accessibility
 - seated play (§6.2)
@@ -644,8 +668,8 @@ The original saves anywhere: a quicksave and quickload, plus nine named slots wi
 - **Lit sectors** shade by depth. Standing outside a lights-out sector lowers its light by 13 (collision_physics.c
   1767-1778): built-in dark adaptation.
 - **The storm and glow flag** (sector bit 0x40) marks lightning-lit faces: windows and outdoor faces.
-- **The Lamp item is not in the shade path.** In the original you are never without light. Version 1's "leave the
-  lamp and you are in the dark" made the game darker than 1996. That is a difficulty change, and it is removed.
+- **The Lamp item is not in the shade path.** In the original you are never without light. Darkness beyond 1996's is
+  therefore a deliberate difficulty change, made only by deviation V7 (oil), with its own switch.
 
 ### 10.2 The model: palette-lit
 The port's palette shade runs **after** all lighting (`main.fp:4815`). Dynamic lights, effect lights, brightmaps and
@@ -672,7 +696,7 @@ What goes in:
   the table, and is off by default.
 
 The 1996 colours stay. The light comes from where the lamp is. Recommended over full true-colour lighting, which
-looks like every GZDoom mod. **decide**.
+looks like every GZDoom mod. Decided: palette-lit.
 
 **Bug, base port:** the original uses the second ramp in dark sectors only when map metadata +0x16 is non-zero
 (map_load.c:213-222). The port reads that word as `tintFlag` (`roth_raw.cpp:294`) and never uses it.
@@ -688,7 +712,8 @@ looks like every GZDoom mod. **decide**.
 - **Flicker** comes from the original's own LCG, smoothed: ±6-8% intensity and ±0.5 cm flame wander.
 - **Readability guarantee:** with the lamp lit, in hand or on the hip, nothing within 3 m of a lights-out room is
   darker than the original's cone drew it.
-- **No oil.** That would be a new rule. **decide** for phase 2.
+- **Oil (deviation V7, §14a):** the flame and its light fall as the oil runs low, and gutter at the end. The
+  readability guarantee above holds only while the lamp has oil; that is the point of V7.
 
 ### 10.4 The other lights, all driven by the original's state
 - **Matches:** about 1.5 m radius, very warm, strong flicker, dimming over their 20 s.
@@ -755,7 +780,8 @@ Today's shadows are a 1D wall-only map, plus ray tracing against a level mesh bu
   - **Relief:** parallax relief from the sprite's own alpha and brightness, so each eye sees a different texel, which
     gives real stereo depth with the same art.
   - **Lighting:** per pixel, so the lamp lights the side of a statue that faces it.
-  - **Enemies:** whether relief and per-pixel light on their sprites count as "altering" them is **decide**.
+  - **Enemies:** decided (owner): relief, per-pixel light and shadows apply to them too; their behaviour and art are
+    unchanged.
 
 ### 10.8 Atmosphere
 
@@ -895,6 +921,8 @@ trailers and menus say "the 1996 look", never "the 1996 engine".
 | H11 | **The Viewfinder** | A small brass viewer from the coat. Raise it to your eye and you see the room you stand in, from where you stand, in the 1996 look: the palette, the banded light, sprites turning to face you. Lower it and you are back in the lamplit room. | 14.0; a camera texture (mono, from an actor camera, `hw_entrypoint.cpp:732-741`); a person-made model | step 12 |
 | H12 | **The keyhole** | Crouch to any of the 21 locks and look through: a small live view of the room beyond, only what an open door would show. | a mono camera texture behind the keyhole model, rendered only while an eye is within 5 cm | step 12 |
 | H13 | **The couch guide** | A friend at the monitor sees the 1996 look and holds the mouse. Where they hover, a faint glow appears in the headset player's room, and their examine makes Adam speak the line. They can't walk or take. | H9; `roth_click` (§15.1) as a second input | step 12 |
+| H15 | **Breakable dressing** (owner, 2026-12-05) | Shots and blades knock pieces off the original's decorative 3D meshes (urns, clutter) that no record names; the pieces stay for the visit, and the original's map state restores them when you come back | the original's mesh objects with empty record columns (world census); a fracture per mesh kind at load; Jolt bodies for the pieces; never a picture, a creature, or anything a record names | step 10 |
+| H16 | **The Museum** (owner, 2026-12-05) | A wing off the main menu, lit by your lamp: a cinema for the 173 films unlocked as the original's gallery unlocks them, with the gallery's titles; plinths with each item's model beside its close-up film; table-top models of the maps (H10's tech) | the gallery bits in the save; DBASE300/DBASE400; a menu-only map built from ROTH's own textures | after chapter 2 |
 | H14 | **Answer with your voice** | Say the line on a card out loud. It listens only for the lines on the cards, and a choice that costs (Belial's `health-8000`) still needs a touch. An accessibility option: there are 11 dialogue units in the game. | on-device closed-grammar speech recognition, run only while cards are up | step 12 |
 
 ### 14.2 Cut, and why
@@ -908,14 +936,8 @@ trailers and menus say "the 1996 look", never "the 1996 engine".
   cast as light reads as a grey smear. The world-locked frames of §8.6 stay.
 - **The afterimage after a muzzle flash:** full-screen and head-locked, and a photosensitivity risk.
 - **The cursor hot-spot lens:** a cursor by another name (pillar 1).
-- **Waiting on the owner:**
-  - breakable dressing: fracturing the original's own meshes at run time;
-  - drawing a rune to cast;
-  - water you put your hands in;
-  - real heart rate and haptic vests;
-  - mixed reality (no passthrough extension in the OpenXR code today);
-  - the Museum mode;
-  - dollhouse mode for the whole game.
+- **Not taken up by the owner (2026-12-05):** Echoes, mixed reality. **Not offered again unless he asks:** drawing a
+  rune to cast, water you put your hands in, heart rate and haptic vests, dollhouse mode for the whole game.
 
 ### 14.3 The trailer
 The STUDY2 #47 letter scare, on the original's own chain:
@@ -944,11 +966,13 @@ against the oracle (C14), and the flat game never has them.
 | V2 | **Doors swing by hand.** After the latch draws, the held leaf takes its angle from the hand through `roth_doors` (`DoorDrive`); the 26-unit freeze doesn't apply to a hand; on release the original's tick resumes from that angle (finish the arc, dwell 600, close) | a door that ignores your hand is the clearest "flat game in a headset" tell there is | the door's angle and its open time follow the hand while held | `vr_dev_doordrive` |
 | V3 | **Aim from the hand.** Shots leave the muzzle, so you can fire round a corner with your body behind it | aiming is the hand's job in VR | the original fires from the eye along the view | `vr_dev_handaim` |
 | V4 | **The world runs while the satchel is merely open.** Each verb (take, stow, combine, self-use) still pauses for its instant, as the original pauses | a satchel that freezes time breaks presence; a verb that runs DBASE100 outside its pause breaks logic | timers and creatures run while you browse | `vr_dev_satchelrun` |
+| V6 | **Real magazines and rounds.** Each magazine holds real rounds; reload any time; the pouch holds 4 magazines; spare rounds live in a cartridge box in the satchel and refill magazines by hand | ultra-real weapon handling is what VR players come for, and a finite pouch is survival-horror pressure | the original tracks whole magazine items and reloads only on empty; V6 keeps a round ledger whose total always equals the original's count, so the original's ammo never disagrees in sum | `vr_dev_realammo` |
+| V7 | **The lamp burns oil.** The lamp runs down and gutters; oil cans placed in the maps refill it; matches are unlimited | light as a scarce resource is the strongest survival-horror lever that leaves enemies alone; VR alone would make ROTH easy | the original always lights you; V7 adds new pickups (oil cans, placed by the `.vri` per map) and lets you see less than 1996 when the lamp is dry | `vr_dev_lampoil` |
 | V5 | **Reach by hand.** World controls the original lets you click from up to 2.9 m away are touched by hand. Out-of-reach ones get their control moved within reach on the same record, or the distance pull for items | clicking across a room is a cursor; VR is touch | the eye pick (C5) still decides what can be reached; only the distance changes | `vr_dev_reach` |
 
-Candidates waiting on evidence, not yet deviations: a lamp that can go out (oil, wind), which makes the game darker
-than 1996; reloading before empty (tactical reload), which would need partial magazines the original doesn't count.
-Each needs the owner's word and a one-line reason before it enters this table.
+V2's 26-unit freeze is off for the hand (owner, 2026-12-05). The original's own swing still obeys it.
+
+Any further deviation needs the owner's word and a one-line reason before it enters this table.
 
 ## 15. Architecture
 
@@ -1008,7 +1032,7 @@ render held and driven things from the latest physics pose (render-time override
   original's close-up films as reference. Never generated, never voxel, never code primitives.
 - **How:** Blender on the owner's PC, driven by an agent through a new bridge `blender` action (headless Blender
   Python: model, UV, texture, export). Each model is rendered beside the original's film frames for review, and the
-  owner approves each one. Or a modeller. **decide**.
+  owner approves each one, and a modeller takes what falls short (decided).
 - **The loader (new, engine):** this branch has no glTF loader. It has MD2, MD3, MDL, OBJ, IQM, FBX (ufbx), UE1 and
   voxel. Port a glTF 2.0 loader as an `FModel` beside `models_iqm.cpp`, under the porting rule. Until it lands,
   Blender exports IQM.
@@ -1026,6 +1050,12 @@ render held and driven things from the latest physics pose (render-time override
   Also the knob, keyhole and toggle from the control kit.
 - **The control kit:** about 12 models (three knobs, two keyholes, two toggles, a push plate, a lever arm, a hand
   print, a socket ring, a pull ring), placed on many surfaces by the table.
+- **The body (§6.1):** a licensed human model in Adam's canvas coat and olive shirt, with the coat rigged to open.
+  The owner sent `jensen_hr_trenchcoat.glb` (2026-12-05). Its coat rig is the right shape: per side it has front,
+  side-front, side-back and back bones plus the pocket flaps, so a side can swing open. But it is Adam Jensen from
+  *Deus Ex: Human Revolution*, a game asset re-uploaded to Sketchfab under a CC-BY label that its uploader can't
+  grant. It also has augmented robot arms and armour plates. **It is used as a reference for the coat's rig layout
+  only, never shipped.** The owner is finding a human model and a coat separately.
 - **Counts:** about 40 for chapters 1-2, about 120 for the critical path, 159 named items in all.
 
 ## 17. Faults in the current base, found by the reviews
@@ -1078,11 +1108,15 @@ Each step names what proves it.
 5. **Models alongside, from step 2:** the glTF loader, the six slice items and the kit pieces the slice needs.
 6. **The generator and overrides for chapter 1;** the reach census and the gap count per chapter; the flat review
    tool.
-7. **The coat, the satchel, the journal** (with the menus on the cover), films in frames, the dialogue cards.
+7. **The body:** port UZDXREMA's body system (`vr_body`, `vr_armik`, `vr_armsolver`, `vr_avatar`, `vr_avatar_pose`,
+   `vr_rig`, `vr_bodyinfer`) under the porting rule, with `vr_rig_selftest` passing here, on a stand-in licensed body
+   until Adam's model lands. Then **the coat** (opening panels), **the satchel**, **the journal** (with the menus on
+   the cover), films in frames, the dialogue cards.
 8. **The remaining types** (Lever, Slider, Dial, Button, Strike, Readable, Self-use, Combine), then chapter 2 by its
    beat sheet. Flames, windows and the storm (§10.4). Exposure and calibration (§10.6).
 9. **Weapons** on the original's weapon port (`realmsheld.zs`, `roth_actor_weapon.cpp` already publish state): the
-   slide lock, magazine acts, the sword rule, staff charge-and-release, wand and chalice strikes, hit feedback.
+   base slide lock and magazine act, then V6's round ledger, pouch and cartridge box (proof: the ledger's total equals
+   the original's count after every shot, reload and pickup on a scripted run), V7's oil, the sword rule, staff charge-and-release, wand and chalice strikes, hit feedback.
 10. **A performance pass** against budgets set by a perf log taken before step 2. Then materials, sprites and
     atmosphere (§10.7-10.8).
 11. **The owner's headset pass** of chapters 1-2 against their beat sheets. Each verdict is fixed or cut before
@@ -1098,22 +1132,21 @@ Each step names what proves it.
 - netplay (REMAROTH is single-player);
 - generated or voxel models.
 
-## 20. The owner's decisions
+## 20. The owner's decisions (2026-12-05)
 
-Each has a recommendation. Where the owner doesn't answer, the recommendation stands.
-
-| # | decision | recommended |
+| # | question | decided |
 |---|---|---|
-| 1 | Auto-select (C3): the original's easy-select option on, or auto-select kept with a quick-slot cue | easy-select on |
-| 2 | Arms with IK, or gloves with cuffs and a coat front | gloves and cuffs; arms only with a real rig |
-| 3 | The satchel: each verb pauses for its instant and the world runs while you browse (V4), or the original's full pause | V4 |
-| 4 | The reload: one act per ammo item (the original's model), or the earlier round-by-round idea as a no-effect ritual | one act per item |
-| 5 | The shield beside a drawn Colt: faithful (one or the other), or deviation V1 (two equipped slots) | V1 |
-| 6 | Hand-driven door swing: deviation V2, with the 26-unit freeze off for the hand | V2 |
-| 7 | Lighting: palette-lit (1996 colours) or full true-colour | palette-lit |
-| 8 | Relief and per-pixel light on enemy sprites (same art, same behaviour): allowed or not | allowed |
-| 9 | Oil in the lamp | no |
-| 10 | Shooting round corners with the hand (deviation V3) | allow |
-| 11 | Autosave at chapter cards in a VR-only file | yes |
-| 12 | Models: Blender through the bridge by an agent, a modeller, or both | both: agent drafts, owner approves |
-| 13 | Out-of-reach world controls on the critical path: control moved to reach, step, or pull | control moved to reach on the same record |
+| 1 | Auto-select (C3) | the original's easy-select on in VR; not a player setting |
+| 2 | Body | the whole body, ported from UZDXREMA's body system (§6.1); a licensed Adam model with an opening coat |
+| 3 | The satchel's pause | V4: each verb pauses for its instant; the world runs while you browse |
+| 4 | The reload | V6: real magazines and rounds, a 4-magazine pouch, a cartridge box, refill by hand |
+| 5 | The shield | V1: worn with a weapon, blocks melee, bashes |
+| 6 | Doors | V2: swing by hand, the 26-unit freeze off for the hand |
+| 7 | Lighting | palette-lit |
+| 8 | Enemy sprites | rendered better (per-pixel light, relief, shadows); behaviour and art unchanged |
+| 9 | The lamp | V7: burns oil, refills placed, matches unlimited; tuned later |
+| 10 | Shooting round corners | V3: allowed |
+| 11 | Saves | anywhere, plus an autosave at each chapter card in a VR-only file |
+| 12 | Models | both: an agent drafts in Blender through the bridge against the close-up films, the owner approves, a modeller where it falls short |
+| 13 | Out-of-reach controls | the control moves within reach on the same record (V5) |
+| 14 | Extras | breakable dressing (H15) and the Museum (H16) in; Echoes and mixed reality out |
