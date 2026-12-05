@@ -103,6 +103,7 @@ namespace roth
 // decision line in IfNotItem reads it first.
 EXTERN_CVAR(Bool, roth_trigger_debug)
 EXTERN_CVAR(Bool, roth_chain_debug)
+CVAR(Bool, roth_door_trace, false, 0)   // DoorsTrace: the door pool each tic, for tools/clickproof doorcompare.py
 
 namespace
 {
@@ -1649,11 +1650,31 @@ int RunCommandWithChain(const Map &m, const Command &cc, int index, Handlers &h)
 // One tic of the doors, where the original runs them: inside update_player_movement, after
 // move_player_with_collision (the render pass's setup_frame_render_context -> tick_doors_for_frame), one frame of
 // two 70 Hz ticks.
+// roth_door_trace (tools/clickproof doorcompare.py): the pool after each tic's door tick, as the click probe prints
+// the original's -- "DOORT <tic> <count>" then per record its door sector, state byte +2, angle byte +3 (signed),
+// word +0x10, the dwell counter +8 and the hinge +0x14 / +0x16. Printed while the pool holds a record and on the tic it empties.
+int gDoorTraceLast = 0;
+void DoorsTrace()
+{
+	if (!roth_door_trace || g.level == nullptr) return;
+	const int n = (int)g_doors.G8(DoorSystem::COUNT);
+	if (n == 0 && gDoorTraceLast == 0) return;
+	gDoorTraceLast = n;
+	FString line;
+	line.Format("DOORT %d %d", g.level->maptime, n);
+	uint32_t rec = DoorSystem::Addr(DoorSystem::POOL);
+	for (int i = 0; i < n && i < 6; i++, rec += DoorSystem::STRIDE)
+		line.AppendFormat(" | %04x %02x %d %04x %u %d %d", g_doors.RW(rec), g_doors.RB(rec + 2), (int)(int8_t)g_doors.RB(rec + 3),
+			g_doors.RW(rec + 0x10), g_doors.RW(rec + 8), (int)(int16_t)g_doors.RW(rec + 0x14), (int)(int16_t)g_doors.RW(rec + 0x16));
+	Printf("%s\n", line.GetChars());
+}
+
 void DoorsTick()
 {
 	if (!g_doorsLive || !DoorsRefreshWorld()) return;
 	g_doors.TickDoorsForFrame(ROTH_FRAME_TICKS_PER_TIC);
 	SyncDoorLeaves();
+	DoorsTrace();
 }
 
 // roth_door, a test instrument: a door opened as cmd_open_door would open it, through register_door_swing, from a

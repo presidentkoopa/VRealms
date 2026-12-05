@@ -52,6 +52,26 @@ static int g_pose, g_px, g_py, g_pz, g_pa, g_psec, g_ppitch;
 static int g_press;
 static int g_scan, g_scan_i, g_scan_n, g_scan_da, g_scan_dp, g_scan_a0, g_scan_p0;   /* the scan verb */      /* frames left to report the button held: 1 primary, 2 secondary in the low bits */
 
+/* The door pool (doors.c: count 0x8b3f4, records 0x8b3f8 + i*0x1f6), as roth_door_trace prints the port's: per
+ * record its door sector +0, state +2, angle +3 (signed), word +0x10, the dwell counter +8 and the hinge +0x14/+0x16. Printed while the
+ * pool holds a record and on the frame it empties; the frame hook runs before this frame's door tick, so a line
+ * shows the pool as the previous frame left it. */
+static int g_door_last;
+static void door_trace(void)
+{
+	int n = RAM->u8(0x8b3f4);
+	if (!g_out || (n == 0 && g_door_last == 0)) return;
+	g_door_last = n;
+	fprintf(g_out, "DOORT %d %d", g_now, n);
+	for (int i = 0; i < n && i < 6; i++)
+	{
+		uint32_t r = 0x8b3f8 + i * 0x1f6;
+		fprintf(g_out, " | %04x %02x %d %04x %u %d %d", RAM->u16(r), RAM->u8(r + 2), (int8_t)RAM->u8(r + 3), RAM->u16(r + 0x10),
+			RAM->u16(r + 8), (int16_t)RAM->u16(r + 0x14), (int16_t)RAM->u16(r + 0x16));
+	}
+	fprintf(g_out, "\n");
+}
+
 static void cx(int *x, int *y)
 {
 	*x = (int)RAM->u32(A_VIEW_X) + (int)RAM->u32(A_VIEW_W) / 2;
@@ -131,6 +151,7 @@ static void on_frame(const struct roth_api_v1 *api)
 			(int16_t)RAM->u16(0x72080 + 256));
 	}
 	g_now = (int)(uint16_t)(RAM->u16(A_TICK) - g_t0) / 2;
+	door_trace();
 	centre_mouse();
 	/* a scan holds the script: it takes a frame a cell, and it reads only (later steps run after it) */
 	while (!g_scan && g_next < g_nsteps && g_steps[g_next].frame <= g_now)

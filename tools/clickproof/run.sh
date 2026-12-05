@@ -6,7 +6,8 @@
 #    the same dumps, at the same tics.
 # 2. clickprobe.c is built against the ROTH.C SDK and run in the ORIGINAL (ROTH.C, headless) on a new game.
 # 3. compare.py compares the port's roth_proof_dump lines with the original's, label by label, and the pose of
-#    every click; scancompare.py the roth_scan sweeps (tools/claude_bridge/cfg/scan_proof.cfg), cell by cell.
+#    every click; scancompare.py the roth_scan sweeps (tools/claude_bridge/cfg/scan_proof.cfg), cell by cell;
+#    doorcompare.py the door pool tic by tic (door_proof.cfg, roth_door_trace).
 #
 # Env: ORACLE (setup_oracle.sh's build, default $HOME/oracle_build/rothc), ROTHC / ROTHC_SDK (its binary and
 #      sdk/include, by default inside ORACLE), ROTH_INSTALL (the retail install, holding ROTH/ and DATA/),
@@ -43,4 +44,5 @@ grep -q '^END$' "$WORK/original.log" || { echo "the original did not finish the 
 rc=0
 python3 "$HERE/compare.py" "$PORTLOG" "$WORK/original.log" || rc=1
 if grep -q ' scan ' "$WORK/script.txt"; then python3 "$HERE/scancompare.py" "$PORTLOG" "$WORK/original.log" || rc=1; fi
+if grep -q 'DOORT ' "$PORTLOG"; then python3 "$HERE/doorcompare.py" "$PORTLOG" "$WORK/original.log" || rc=1; fi
 exit $rc
