@@ -42,15 +42,9 @@
 #include "roth_sound.h"       // Realms' own sound: effects, nodes, doors, music, speech
 #include "roth_interface.h"   // the dialogue window, the inventory screen, pickups
 #include "roth_movie.h"       // the GDV player: movies the flow asks for
-#include "roth_lightramp.h"   // the 0x1d ramp and the light byte add, shared with tools/held_test
-#include "roth_held.h"        // the held objects (chapter 1): presentation, and the forced turn's view snap
+#include "roth_lightramp.h"   // the 0x1d ramp and the light byte add
 #include "roth_actors_engine.h"   // objects, creatures, bullets, player damage (roth_actors.h)
-#include "roth_hands.h"           // the VR hands' actors (r_data/vr_handpose.h draws them)
-#include "roth_vrpick.h"          // the VR hands point and touch (phase 1 of the VR interaction)
-#include "roth_physics.h"         // the hands' bodies and the loose items (docs/VR_PHYSICS.md)
-#include "roth_candles.h"         // the candles' wicks, one by one (presentation)
 #include "roth_cursor.h"          // classify_cursor_target_object, engine-free (tools/vrpick_test)
-#include "roth_touchgeom.h"       // a palm touching a wall (tools/vrpick_test)
 #include "p_maputl.h"             // FBlockLinesIterator, P_PointOnLineSide
 
 #include <algorithm>
@@ -67,7 +61,6 @@
 #include "p_spec.h"
 #include "playsim/p_local.h"
 #include "roth_objects.h"
-#include "roth_img3d.h"
 #include "roth_platforms.h"      // roth_platforms: moving sectors as platform actors
 #include "roth_platformplan.h"   // which vertices cmd_move_sector takes
 #include "actor.h"
@@ -91,7 +84,6 @@
 #include "d_eventbase.h"   // event_t, for FlowResponder
 #include "keydef.h"
 #include <time.h>
-#include "hw_vrmodes.h"     // VR_MeasuredHeadHeight (the flat test's reach check, PickTestTarget)
 #include "gi.h"            // gameinfo.ConfigName, for the start map
 
 // Declared in p_map.cpp at GLOBAL scope, next to the use path it reports on.
@@ -2989,7 +2981,6 @@ static void ApplyObjectTexture(const ObjectRef &r, uint16_t word)
 	const int sn = FindLogicSprite(word);
 	if (sn >= 0) mo->sprite = sn;
 	else g.unhandledOps[0x0D]++;      // no sprite was built for this word
-	Img3dWearWorld(mo, word, o.rotation, o.FixedAngle());   // an item's generated model, or the picture back (roth_img3d.h)
 }
 
 // cmd_change_object_texture's EXECUTE entry (raw_commands.c:4520-4549), whole:
@@ -4983,11 +4974,7 @@ public:
 		// 0x1ff, 512 to the turn, 0 facing +Y (RothAngleToDoom, roth_diff.cpp).
 		AActor *mo = CmdPlayer();
 		if (mo == nullptr) return;
-		const double from = mo->Angles.Yaw.Degrees();
 		mo->Angles.Yaw = DAngle::fromDeg(90.0 + (double)(a & 0x1ff) * (360.0 / 512.0));
-		// The game has the angle now; when the HEADSET's view takes it is presentation (roth_held.h: owner Q7, the
-		// snap during the black frames).
-		HeldForcedTurn(from, mo->Angles.Yaw.Degrees());
 	}
 	void TexmapChanged(int tmi) override { ApplyTexmapFull(tmi); }
 	void SectorFlatChanged(int si) override { ApplySectorFlat(si, true); ApplySectorFlat(si, false); }
@@ -5911,7 +5898,6 @@ void BeginLevel(const Map &map, FLevelLocals *level, Log *log)
 	g.level = level;
 	g.active = true;
 	g.activeFace = g.activeSector = -1;
-	HeldBeginLevel(map, level);   // the light groups the held objects follow, from the pack's own bytes
 	// The command core works on this level's copy of the map. Its particle
 	// actors died with the last level; the player's health carries over.
 	g_cmd.Attach(&g.map, &g_cmdHost, &g.rng, &g.pendingRecord);
@@ -6229,7 +6215,7 @@ void BeginLevel(const Map &map, FLevelLocals *level, Log *log)
 					: "LIVE -- a use ray that lands on a flat";
 				break;
 			case TrigEvent::Examine:
-				reach = "LIVE in VR only -- a hand pointing and dwelling (roth_vrpick); no flat input yet";
+				reach = "NOT REACHABLE -- no examine input reaches a wall or floor yet";
 				break;
 			case TrigEvent::Impact:
 				reach = "LIVE -- a shot hitting the wall, never yet observed";
@@ -6428,7 +6414,6 @@ void BeginLevel(const Map &map, FLevelLocals *level, Log *log)
 
 void EndLevel()
 {
-	HeldEndLevel();
 	InterfaceEndLevel();
 	PlayerMoveEndLevel();
 	CmdClearParticleActors(false);      // the level's thinkers go with it
@@ -6484,8 +6469,6 @@ void EndLevel()
 	g.fired = 0;
 	g.unhandledOps.clear();
 	ActorsEndLevel();
-	HandsEndLevel();
-	VRPickEndLevel();
 	SoundEndLevel();
 	// g_progressFlags is NOT cleared -- see the header.
 }
@@ -7777,34 +7760,15 @@ static ETraceStatus PickScanCallback(FTraceResults &res, void *data)
 	return TRACE_Continue;
 }
 
-// A Realms sector's live light byte (+0x0b, what the 0x1d ramps change), -1 for none. Read only (roth_held.cpp).
-int RuntimeSectorLight(int rothSector)
-{
-	if (!g.active || rothSector < 0 || (size_t)rothSector >= g.map.sectors.size()) return -1;
-	return g.map.sectors[rothSector].light;
-}
-
-// The box a Realms object's actor is picked by (see PickFrom).
-const Object *RuntimeObject(int rothSector, int rothIndex)
-{
-	if (!g.active || rothSector < 0 || (size_t)rothSector >= g.map.objects.size()) return nullptr;
-	if (rothIndex < 0 || (size_t)rothIndex >= g.map.objects[rothSector].size()) return nullptr;
-	return &g.map.objects[rothSector][rothIndex];
-}
-
 void ObjectPickBox(AActor *mo, DVector3 &lo, DVector3 &hi)
 {
-	// The ORIGINAL's picture: a candle's per-wick picture (roth_candles.h) and an item's generated model
-	// (roth_img3d.h) are presentation and are not picked by.
-	int picSprite = mo->sprite;
-	DVector2 picScale = mo->Scale;
-	double picZ = mo->Z();
-	const bool modelled = Img3dPickPicture(mo, picSprite, picScale, picZ);
+	const DVector2 picScale = mo->Scale;
+	const double picZ = mo->Z();
 	double half = mo->radius, bottom = picZ, top = picZ + mo->Height;
-	const int spr = CandleOriginalSprite(mo, picSprite);
+	const int spr = mo->sprite;
 	if (spr >= 0 && spr < (int)sprites.Size() && sprites[spr].numframes > 0)
 	{
-		const int fi = sprites[spr].spriteframes + std::min<int>(modelled ? 0 : mo->frame, sprites[spr].numframes - 1);
+		const int fi = sprites[spr].spriteframes + std::min<int>(mo->frame, sprites[spr].numframes - 1);
 		FGameTexture *tex = fi >= 0 && fi < (int)SpriteFrames.Size() ? TexMan.GetGameTexture(SpriteFrames[fi].Texture[0], true) : nullptr;
 		if (tex != nullptr && tex->isValid() && tex->GetDisplayWidth() > 0)
 		{
@@ -7921,53 +7885,6 @@ bool PickFrom(AActor *who, const DVector3 &start, const DVector3 &dir,
 	return true;
 }
 
-bool PickTouchSurface(AActor *who, const DVector3 &p, double radius, Pick &out)
-{
-	out = Pick{};
-	if (!g.active || who == nullptr || g.level == nullptr) return false;
-	FBoundingBox box(p.X, p.Y, radius);
-	FBlockLinesIterator it(g.level, box);
-	line_t *ld;
-	double best = radius;
-	bool found = false;
-	while ((ld = it.Next()) != nullptr)
-	{
-		// The side the palm is on. A palm pushed INTO a one-sided slab (a door
-		// leaf) is behind every one of its lines; the line's own face is then
-		// the one it went through.
-		int side = P_PointOnLineSide(p.XY(), ld);
-		if (ld->sidedef[side] == nullptr) side = 0;
-		side_t *sd = ld->sidedef[side];
-		if (sd == nullptr) continue;
-		const int idx = (int)(sd - &g.level->sides[0]);
-		auto leaf = g.doorLeafSide.find(idx);
-		const bool isLeaf = leaf != g.doorLeafSide.end();
-		if (!isLeaf && !g.bySide.count(idx)) continue;           // no Realms meaning: not a thing to touch
-
-		double cx, cy;
-		const TouchSeg seg{ ld->v1->fX(), ld->v1->fY(), ld->v2->fX(), ld->v2->fY() };
-		const double d = TouchDistance(seg, p.X, p.Y, cx, cy);
-		if (d > best) continue;
-		// Within the wall's height at that point: the room the palm is in.
-		sector_t *sec = sd->sector;
-		if (sec == nullptr) continue;
-		const double fz = sec->floorplane.ZatPoint(DVector2(cx, cy)), cz = sec->ceilingplane.ZatPoint(DVector2(cx, cy));
-		if (p.Z < fz || p.Z > cz) continue;
-
-		best = d;
-		found = true;
-		out = Pick{};
-		out.kind   = isLeaf ? Pick::DoorLeaf : Pick::WallFace;
-		out.line   = ld;
-		out.side   = side;
-		out.leafTag = isLeaf ? leaf->second : 0;
-		out.hitPos = DVector3(cx, cy, p.Z);
-		out.band   = WallPartBit(ld, p.Z);
-		out.dist   = d;
-	}
-	return found;
-}
-
 bool Activate(const Pick &p, AActor *who, TrigEvent want)
 {
 	if (!g.active || who == nullptr) return false;
@@ -8079,7 +7996,6 @@ static void FlipObjectTexture(int rothSector, int rothIndex)
 	const int sn = FindLogicSprite(word);
 	if (sn >= 0) mo->sprite = sn;
 	else g.unhandledOps[0x02]++;    // no sprite built for the flipped word
-	Img3dWearWorld(mo, word, o.rotation, o.FixedAngle());   // an item's generated model, or the picture back (roth_img3d.h)
 }
 
 bool ActivateObject(AActor *mo, TrigEvent want)
@@ -8355,26 +8271,6 @@ bool ObjectIsPickupItem(AActor *mo)
 //
 //==========================================================================
 
-double PickPlanarZ(AActor *who, const DVector3 &hit, const DVector3 &rayDir)
-{
-	if (who == nullptr) return 0.0;
-	DVector2 u(rayDir.X, rayDir.Y);
-	if (u.Length() < 0.05) u = who->Angles.Yaw.ToVector(1.0);
-	else u /= u.Length();
-	return (hit.XY() - who->Pos().XY()) | u;
-}
-
-double PickTraceRange(const DVector3 &rayDir)
-{
-	// The examine edge (depth 5000 = z 2468), plus a hand's reach ahead of the
-	// player's x,y, stretched by how far the ray climbs or falls.
-	// Capped: a ray climbing or falling that steeply meets a floor or a
-	// ceiling long before, and an unbounded trace is the one thing here that
-	// could cost real time.
-	const double flat = std::max(0.05, DVector2(rayDir.X, rayDir.Y).Length());
-	return std::min((2468.0 + 64.0) / flat, 8192.0);
-}
-
 const char *PickKindName(const Pick &p)
 {
 	switch (p.kind)
@@ -8385,19 +8281,6 @@ const char *PickKindName(const Pick &p)
 	case Pick::DoorLeaf: return "door leaf";
 	case Pick::Prop:     return "object";
 	default:             return "nothing";
-	}
-}
-
-bool SamePickTarget(const Pick &a, const Pick &b)
-{
-	if (a.kind != b.kind || a.kind == Pick::Nothing) return false;
-	switch (a.kind)
-	{
-	case Pick::WallFace: return a.line == b.line && a.side == b.side && a.band == b.band;
-	case Pick::DoorLeaf: return a.leafTag == b.leafTag;
-	case Pick::Prop:     return a.actor == b.actor;
-	case Pick::Flat:     return a.sector == b.sector && a.ceiling == b.ceiling && a.ffloor == b.ffloor;
-	default:             return false;
 	}
 }
 
@@ -8866,40 +8749,6 @@ CursorClass ClassifyPick(const Pick &p, AActor *who, double depth)
 	return c;
 }
 
-// L1's record (roth_vrrules.h Record): the pick record's fields in the .RAW's own indices.
-bool PickRecord(const Pick &p, rules::Record &out)
-{
-	out = rules::Record{};
-	out.x = p.hitPos.X; out.y = p.hitPos.Y; out.z = p.hitPos.Z;
-	ResolvedPick r;
-	if (!g.active || !ResolvePick(p, r)) return false;
-	out.type = r.type;
-	if (r.type == 3)
-	{
-		auto f = g.sideToFace.find(r.sideIdx);
-		out.face = f != g.sideToFace.end() ? f->second : -1;
-	}
-	if (r.sector != nullptr) out.sector = r.sector->Index();
-	if (r.type == 4) { out.objSector = r.objSector; out.objIndex = r.objIndex; }
-	if (r.type == 6)
-		for (const auto &kv : g.doorTag)
-			if (kv.second == p.leafTag) { out.door = kv.first; out.sector = kv.first; break; }
-	return true;
-}
-
-void ExplainSurfaceBox(const Pick &p)
-{
-	if (!roth_trigger_debug) return;
-	ResolvedPick r;
-	if (!g.active || !ResolvePick(p, r)) return;
-	if (r.type != 3 && r.type != 1 && r.type != 2 && r.type != 7 && r.type != 8) return;
-	Printf("roth_trigger: surface box: %s, pick type %u, hit texel %s%d,%d\n", PickKindName(p), (unsigned)r.type,
-		r.texel.have ? "" : "(none) ", r.texel.x, r.texel.y);
-	const uint16_t u = UseMatch(r, true);
-	const uint16_t e = ExamineMatch(r, nullptr, true);
-	Printf("roth_trigger: surface box: use match #%u, examine match #%u (0 = none)\n", (unsigned)u, (unsigned)e);
-}
-
 bool ExaminePick(const Pick &p, AActor *who)
 {
 	ResolvedPick r;
@@ -8949,62 +8798,6 @@ bool ExaminePick(const Pick &p, AActor *who)
 	return false;
 }
 
-uint16_t ExamineRecordOf(const Pick &p)
-{
-	ResolvedPick r;
-	if (!g.active || !ResolvePick(p, r)) return 0;
-	return ExamineMatch(r);
-}
-
-uint16_t UseRecordOf(const Pick &p)
-{
-	ResolvedPick r;
-	if (!g.active || !ResolvePick(p, r)) return 0;
-	if (r.type == 4)
-	{
-		// The object channel (ActivateObject): the first live click record keyed to the object's id.
-		if (r.obj == nullptr || r.obj->commandID == 0) return 0;
-		auto it = g.byObject.find((int)r.obj->commandID);
-		if (it == g.byObject.end()) return 0;
-		for (const Binding &b : it->second)
-			if (b.event == TrigEvent::Use && !Spent(b.record)) return b.record;
-		return 0;
-	}
-	return UseMatch(r);
-}
-
-void RecordSides(uint16_t record, std::vector<int> &sides)
-{
-	sides.clear();
-	if (!g.active || record == 0) return;
-	for (const auto &kv : g.bySide)
-		for (const Binding &b : kv.second)
-			if (b.record == record) { sides.push_back(kv.first); break; }
-}
-
-bool RecordKey(uint16_t record, uint8_t &opcode, uint16_t &key)
-{
-	const Command *c = g.active ? Rec(record) : nullptr;
-	if (c == nullptr) return false;
-	opcode = c->opcode & 0x7f;
-	key = c->key;
-	return true;
-}
-
-bool RecordWord(uint16_t record, int offset, uint16_t &value)
-{
-	const Command *c = g.active ? Rec(record) : nullptr;
-	if (c == nullptr) return false;
-	value = c->Word(offset);
-	return true;
-}
-
-uint16_t RuntimeSectorId(int rothSector)
-{
-	if (!g.active || rothSector < 0 || rothSector >= (int)g.map.sectors.size()) return 0;
-	return g.map.sectors[rothSector].commandID;
-}
-
 //==========================================================================
 //
 // THINGS WORKED BY HAND (roth_handworks.cpp, docs/VR_HANDWORKS.md): what the hands need to know of a door's hinge and
@@ -9012,553 +8805,12 @@ uint16_t RuntimeSectorId(int rothSector)
 //
 //==========================================================================
 
-bool RecordChain(uint16_t record, std::vector<ChainStep> &out)
-{
-	out.clear();
-	const Command *t = g.active ? Rec(record) : nullptr;
-	if (t == nullptr || !t->isTrigger) return false;
-	int guard = 0;
-	for (uint16_t k = t->chainStart; k != 0 && guard < 64; guard++)
-	{
-		const Command *c = Rec(k);
-		if (c == nullptr || c->isTrigger) break;
-		ChainStep st;
-		st.record = k;
-		st.opcode = c->opcode & 0x7f;
-		st.key = c->key;
-		out.push_back(st);
-		k = c->nextIndex;
-	}
-	return true;
-}
-
-bool DoorTagOfPick(const Pick &p, int &tag)
-{
-	tag = 0;
-	if (!g.active || g.level == nullptr) return false;
-	if (p.kind == Pick::DoorLeaf && p.leafTag != 0) { tag = p.leafTag; return true; }
-	if (p.kind != Pick::WallFace || p.line == nullptr) return false;
-	// a closed door is the doorway's room face (WORLD_DESIGN 1.1): the doorway sector is across it
-	for (sector_t *sec : { p.line->frontsector, p.line->backsector })
-	{
-		if (sec == nullptr) continue;
-		auto it = g.doorTag.find(sec->Index());
-		if (it != g.doorTag.end()) { tag = it->second; return true; }
-	}
-	return false;
-}
-
-bool DoorHingeOf(int tag, AActor *who, DoorHinge &out)
-{
-	out = DoorHinge();
-	if (!g.active || g.level == nullptr) return false;
-	FPolyObj *po = g.level->GetPolyobj(tag);
-	if (po == nullptr || po->OriginalPts.Size() < 3) return false;
-	auto sw = g.doorSwing.find(tag);
-	bool mirrored = false;
-	DVector2 pivot = po->StartSpot.pos;
-	if (sw != g.doorSwing.end())
-	{
-		// SwingDoor's own decision (doors.c:523-531), for the room the hand's player stands in
-		const Runtime::DoorSwing &d = sw->second;
-		const int from = (who != nullptr && who->Sector != nullptr) ? who->Sector->Index() : -1;
-		if (d.marker == 0xFFFD) mirrored = true;
-		else if (d.marker == 0xFFFE) mirrored = false;
-		else
-		{
-			// an open 0xFFFF door keeps the sense it was opened with: the pivot SwingDoor moved it to
-			const bool atRest = po->specialdata == nullptr && !po->bBlocked && po->Angle == nullAngle;
-			if (atRest) { mirrored = from >= 0 && from == d.secC3; pivot = mirrored ? d.v2 : d.v1; }
-			else mirrored = (po->StartSpot.pos - d.v2).LengthSquared() < (po->StartSpot.pos - d.v1).LengthSquared();
-		}
-	}
-	// the leaf closed (angle 0): every vertex is StartSpot + OriginalPts; the latch end is the end furthest from the
-	// pivot (its two corners' middle)
-	double far1 = -1, far2 = -1;
-	DVector2 c1(0, 0), c2(0, 0);
-	for (unsigned i = 0; i < po->OriginalPts.Size(); i++)
-	{
-		const DVector2 v = po->StartSpot.pos + po->OriginalPts[i].pos;
-		const double d = (v - pivot).LengthSquared();
-		if (d > far1) { far2 = far1; c2 = c1; far1 = d; c1 = v; }
-		else if (d > far2) { far2 = d; c2 = v; }
-	}
-	const DVector2 latch = (c1 + c2) * 0.5;
-	const DVector2 along = latch - pivot;
-	out.length = along.Length();
-	if (out.length < 1.0) return false;
-	out.tag = tag;
-	out.pivot = pivot;
-	out.closedDir = along / out.length;
-	out.sense = mirrored ? 1 : -1;   // SwingDoor: speed (mirrored ? +16 : -16) * M; RotatePolyobj's positive is anticlockwise
-	out.angleDeg = po->Angle.Normalized180().Degrees() * out.sense;
-	out.swinging = po->specialdata != nullptr;
-	out.settledOpen = po->bBlocked;
-	out.held = po->bHeldByDriver;
-	sector_t *sec = g.level->PointInSector(pivot + out.closedDir * (out.length * 0.5));
-	if (sec != nullptr)
-	{
-		const DVector2 mid = pivot + out.closedDir * (out.length * 0.5);
-		out.zBottom = sec->floorplane.ZatPoint(mid);
-		out.zTop = sec->ceilingplane.ZatPoint(mid);
-	}
-	int sense = 0;
-	double rem = 0;
-	bool closing = false;
-	if (EV_PolySwingState(g.level, tag, sense, rem, closing)) { out.closing = closing; out.swingSense = sense; out.remainingDeg = rem; }
-	return true;
-}
-
-bool DoorHold(int tag, bool hold)
-{
-	return g.active && g.level != nullptr && EV_HoldPoly(g.level, tag, hold);
-}
-
-bool DoorToggle(int tag)
-{
-	return g.active && ToggleDoor(tag) == CMD_ACTED;
-}
-
-bool DoorTurnHeld(int tag, double deltaDeg)
-{
-	return g.active && g.level != nullptr && EV_TurnHeldPoly(g.level, tag, DAngle::fromDeg(deltaDeg));
-}
-
 //==========================================================================
 //
 // PickTestTarget -- a test instrument for roth_vrpicktest (roth_vrpick.cpp).
 // Not a rule of the game: it only chooses something to aim a test at.
 //
 //==========================================================================
-
-bool FaceTexelWorld(int rothFace, int tx, int ty, DVector3 &at, DVector2 &outward, int &checkX, int &checkY)
-{
-	checkX = checkY = -1;
-	if (!g.active || g.level == nullptr) return false;
-	auto fs = g.faceToSide.find(rothFace);
-	auto wr = g.wallByFace.find(rothFace);
-	if (fs == g.faceToSide.end() || wr == g.wallByFace.end()) return false;
-	const int sideIdx = fs->second;
-	if (sideIdx < 0 || sideIdx >= (int)g.level->sides.Size()) return false;
-	const side_t &sd = g.level->sides[sideIdx];
-	const line_t *ln = sd.linedef;
-	if (ln == nullptr || sd.sector == nullptr) return false;
-	const Runtime::WallReg &reg = wr->second;
-	const int tmi = g.map.faces[rothFace].textureMap;
-	if (tmi < 0 || tmi >= (int)g.map.textureMaps.size()) return false;
-	const TextureMap &tm = g.map.textureMaps[tmi];
-	WallFace wf = reg.wf;
-	wf.shiftX = tm.extended ? (int)tm.shiftX : 0;
-	wf.shiftY = tm.extended ? (int)tm.shiftY : 0;
-	auto planeZ = [&](int si, int plane) { return (int)floor(g.level->sectors[si].GetPlaneTexZ(plane) + 0.5); };
-	if (reg.own >= 0 && (unsigned)reg.own < g.level->sectors.Size()) { wf.ownFloor = planeZ(reg.own, sector_t::floor); wf.ownCeil = planeZ(reg.own, sector_t::ceiling); }
-	if (wf.twoSided && reg.nbr >= 0 && (unsigned)reg.nbr < g.level->sectors.Size()) { wf.nbrFloor = planeZ(reg.nbr, sector_t::floor); wf.nbrCeil = planeZ(reg.nbr, sector_t::ceiling); }
-
-	// The face's own direction on the engine line (as WallHitTexel reads it) and its outward side: a front
-	// sidedef is on the right of v1 -> v2.
-	DVector2 a, b;
-	if (!FaceAxis(sideIdx, a, b)) return false;
-	DVector2 n(ln->Delta().Y, -ln->Delta().X);   // a front sidedef faces the right of v1 -> v2
-	if (ln->sidedef[1] == &sd) n = -n;
-	const DVector2 along = b - a;
-	const double len = along.Length();
-	if (len <= 0) return false;
-	outward = n / n.Length();
-
-	const WallTier tiers[3] = { WALL_MID, WALL_UPPER, WALL_LOWER };
-	const uint8_t bands[3] = { 0x01, 0x04, 0x02 };
-	for (int k = 0; k < 3; k++)
-	{
-		const WallPieceShape &shape = reg.piece[tiers[k]];
-		if (shape.dimU <= 0 || shape.dimV <= 0) continue;
-		const WallPiece wp = WallPieceRule(wf, tiers[k], shape.dimU, shape.dimV);
-		if (!wp.drawn || wp.su <= 0 || wp.sv <= 0 || wp.uMasked || wp.vMasked) continue;
-		const double c = wp.mirror ? (shape.dimU - 1 - tx) : tx;
-		const double d = (c + 0.5 - wp.u0) / wp.su;
-		const double z = wp.anchor - (ty + 0.5 - wp.v0) / wp.sv;
-		if (d < 0 || d > len || z < wp.bot || z > wp.top) continue;
-		at = DVector3(a + along * (d / len), z);
-		const SurfTexel t = WallHitTexel(sideIdx, bands[k], at);
-		if (t.have) { checkX = t.x; checkY = t.y; }
-		return true;
-	}
-	return false;
-}
-
-bool PickTestTarget(const char *kind, AActor *who, PickTestHand &hand, DVector3 &aim, DVector3 &stand)
-{
-	if (!g.active || who == nullptr || g.level == nullptr || kind == nullptr) return false;
-	const DVector3 from = who->Pos();
-	const double vh = who->player != nullptr ? who->player->viewheight : 41.0;
-
-	struct Cand { DVector3 aim; DVector2 out; Pick want; double d2; };
-	std::vector<Cand> cands;
-
-	const bool examine = !stricmp(kind, "examine");
-	const bool needs = !stricmp(kind, "needs");
-
-	// "needs": the use chains that test the item. A chain is walked as its
-	// links run (nextIndex), to the next trigger; every 0x27 whose key is the
-	// item counts, whatever its mode (rec[6]), which is reported.
-	auto chainTests = [&](const std::vector<Binding> &bs, uint8_t &f6) -> bool
-	{
-		for (const Binding &b : bs)
-		{
-			if (b.event != TrigEvent::Use) continue;
-			int guard = 0;
-			for (uint16_t k = b.chain; k != 0 && guard < 64; guard++)
-			{
-				const Command *c = Rec(k);
-				if (c == nullptr || (guard > 0 && c->isTrigger)) break;
-				if (c->opcode == 0x27 && c->key == (uint16_t)hand.needsItem) { f6 = c->fireFlags; return true; }
-				k = c->nextIndex;
-			}
-		}
-		return false;
-	};
-	if (needs)
-	{
-		if (hand.needsItem <= 0) return false;
-		for (size_t s = 0; s < g.map.objects.size(); s++)
-			for (size_t i = 0; i < g.map.objects[s].size(); i++)
-			{
-				const Object &o = g.map.objects[s][i];
-				if (o.commandID == 0) continue;
-				auto bit = g.byObject.find((int)o.commandID);
-				uint8_t f6 = 0;
-				if (bit == g.byObject.end() || !chainTests(bit->second, f6)) continue;
-				AActor *mo = FindObjectActor((int)s, (int)i);
-				if (mo == nullptr || (mo->ObjectFlags & OF_EuthanizeMe) || (mo->renderflags & RF_INVISIBLE)) continue;
-				DVector3 lo, hi;
-				ObjectPickBox(mo, lo, hi);
-				Cand c;
-				c.aim = DVector3((lo.X + hi.X) * 0.5, (lo.Y + hi.Y) * 0.5, (lo.Z + hi.Z) * 0.5);
-				c.out = from.XY() - c.aim.XY();
-				c.want.kind = Pick::Prop;
-				c.want.actor = mo;
-				c.d2 = (c.aim.XY() - from.XY()).LengthSquared();
-				cands.push_back(c);
-				Printf("roth_vrpicktest: object %d/%d (id %u) tests item %d (RAW 0x27, rec[6] 0x%02x: %s)\n", (int)s, (int)i,
-					(unsigned)o.commandID, hand.needsItem, (unsigned)f6, (f6 & 8) ? "list" : (f6 & 4) ? "last item"
-					: !(f6 & 2) ? "carried anywhere" : (f6 & 0x20) ? "in a hand, no auto-select" : "in a hand, auto-select");
-			}
-	}
-	if (!stricmp(kind, "item") || examine)
-	{
-		if (!TheDbase100().IsLoaded()) return false;
-		for (size_t s = 0; s < g.map.objects.size(); s++)
-			for (size_t i = 0; i < g.map.objects[s].size(); i++)
-			{
-				const Object &o = g.map.objects[s][i];
-				if (!examine && (o.renderType & 0x13)) continue;
-				if (!examine && !IsItemIdPickable(TheDbase100(), (int32_t)(uint16_t)(o.textureIndex | (o.textureSource << 8)))) continue;
-				AActor *mo = FindObjectActor((int)s, (int)i);
-				if (mo == nullptr || (mo->ObjectFlags & OF_EuthanizeMe) || (mo->renderflags & RF_INVISIBLE)) continue;
-				DVector3 lo, hi;
-				ObjectPickBox(mo, lo, hi);
-				Cand c;
-				c.aim = DVector3((lo.X + hi.X) * 0.5, (lo.Y + hi.Y) * 0.5, (lo.Z + hi.Z) * 0.5);   // the middle of what is picked
-				c.out = from.XY() - c.aim.XY();
-				c.want.kind = Pick::Prop;
-				c.want.actor = mo;
-				c.d2 = (c.aim.XY() - from.XY()).LengthSquared();
-				cands.push_back(c);
-			}
-	}
-	if (!stricmp(kind, "door") || !stricmp(kind, "face") || needs)
-	{
-		const bool door = !stricmp(kind, "door");
-		auto pass = [&](int sideIdx)
-		{
-			if (sideIdx < 0 || sideIdx >= (int)g.level->sides.Size()) return;
-			side_t *sd = &g.level->sides[sideIdx];
-			line_t *ln = sd->linedef;
-			if (ln == nullptr || sd->sector == nullptr) return;
-			const DVector2 mid = (ln->v1->fPos() + ln->v2->fPos()) * 0.5;
-			// Outward: the side's own face, perpendicular to the line. A front
-			// sidedef is on the right of v1 -> v2, which is (dy, -dx).
-			DVector2 n(ln->Delta().Y, -ln->Delta().X);
-			if (ln->sidedef[1] == sd) n = -n;
-			// At the test hand's height (under the ceiling), so it meets it level.
-			const double fz = sd->sector->floorplane.ZatPoint(mid);
-			const double cz = sd->sector->ceilingplane.ZatPoint(mid);
-			Cand c;
-			c.aim = DVector3(mid.X, mid.Y, std::max(fz + 8.0, std::min(fz + vh + hand.up, cz - 8.0)));
-			c.out = n;
-			c.want.kind = door ? Pick::DoorLeaf : Pick::WallFace;
-			c.want.line = ln;
-			c.want.side = (ln->sidedef[1] == sd) ? 1 : 0;
-			if (door) { auto lt = g.doorLeafSide.find(sideIdx); if (lt != g.doorLeafSide.end()) c.want.leafTag = lt->second; }
-			c.want.hitPos = DVector3(mid.X, mid.Y, 0);
-			c.d2 = (mid - from.XY()).LengthSquared();
-			cands.push_back(c);
-		};
-		// A door: a BROAD side of a leaf (one with a room face), so the test
-		// stands in the room, not in the doorway facing a thickness edge.
-		if (door) { for (const auto &kv : g.doorLeafSide) if (g.doorLeafRoomFace.count(kv.first)) pass(kv.first); }
-		else if (needs)
-		{
-			for (const auto &kv : g.bySide)
-			{
-				uint8_t f6 = 0;
-				if (!chainTests(kv.second, f6)) continue;
-				pass(kv.first);
-				Printf("roth_vrpicktest: wall side %d tests item %d (RAW 0x27, rec[6] 0x%02x)\n", kv.first, hand.needsItem, (unsigned)f6);
-			}
-		}
-		else
-		{
-			for (const auto &kv : g.bySide)
-				for (const Binding &b : kv.second)
-					if (b.event == TrigEvent::Use) { pass(kv.first); break; }
-		}
-	}
-	std::sort(cands.begin(), cands.end(), [](const Cand &x, const Cand &y) { return x.d2 < y.d2; });
-
-	// THE FIRST ONE THE TEST HAND CAN ACTUALLY REACH, tried from 8 headings
-	// round it (the one toward the player first): a stand spot that is open
-	// and tall enough, an eye that sees it, the original's cursor allowing the
-	// verb from there, and the gesture's own reach --
-	//   a RAY gesture (metres >= 0.3): the test hand's ray must come back with
-	//     it too, and for a grip on a wall or a door (clearRadius) no object
-	//     may be within that radius of the hand;
-	//   a GRIP on an OBJECT (grabRadius): the hand is put in line with it at
-	//     <metres> and raised or lowered to its height (VRHandTest_SetLift, the
-	//     player reaching down to a table), and the object the picker's grip
-	//     would take (GrabNear, roth_vrpick.cpp: the objects within grabRadius
-	//     of the palm, nearest first, the first the original's cursor lets a
-	//     click use) must be it -- or, for "needs", another object whose own
-	//     use chain tests the same item (a candelabrum's two candles).
-	// Every heading tried prints why it was refused.
-	auto objectNeeds = [&](AActor *mo) -> bool
-	{
-		if (!needs || mo == nullptr) return false;
-		int rs, ri;
-		if (!ObjectForActor(mo, rs, ri) || rs < 0 || rs >= (int)g.map.objects.size() || ri < 0 || ri >= (int)g.map.objects[rs].size()) return false;
-		const uint16_t id = g.map.objects[rs][ri].commandID;
-		auto bit = id != 0 ? g.byObject.find((int)id) : g.byObject.end();
-		uint8_t f6 = 0;
-		return bit != g.byObject.end() && chainTests(bit->second, f6);
-	};
-	auto pickName = [&](const Pick &p) -> FString
-	{
-		if (p.kind == Pick::Prop)
-		{
-			int rs = -1, ri = -1;
-			ObjectForActor(p.actor, rs, ri);
-			return FStringf("object %d/%d", rs, ri);
-		}
-		if (p.kind == Pick::WallFace || p.kind == Pick::DoorLeaf)
-			return FStringf("%s line %d", PickKindName(p), p.line != nullptr ? p.line->Index() : -1);
-		return FString(PickKindName(p));
-	};
-	const double ps = g.level->pixelstretch > 0.f ? (double)g.level->pixelstretch : 1.2;
-	const bool grip = hand.grabRadius > 0;
-	hand.liftMetres = 0;
-	int tried = 0;
-	for (const Cand &c : cands)
-	{
-		if (++tried > 200) break;
-		const FString name = pickName(c.want);
-		const bool alignHand = grip && c.want.kind == Pick::Prop;
-		DVector2 o0 = c.out.Length() > 1e-6 ? c.out / c.out.Length() : DVector2(1, 0);
-		for (int hd = 0; hd < 8; hd++)
-		{
-			// 0, +45, -45, +90, -90, +135, -135, 180 degrees off the heading toward the player
-			const double turn = (hd == 0 ? 0.0 : hd == 7 ? 180.0 : ((hd + 1) / 2) * 45.0 * ((hd & 1) ? 1.0 : -1.0)) * (M_PI / 180.0);
-			// A wall's face is only stood in front of, along its normal.
-			if (c.want.kind != Pick::Prop && hd != 0) break;
-			const DVector2 o(o0.X * cos(turn) - o0.Y * sin(turn), o0.X * sin(turn) + o0.Y * cos(turn));
-			const DVector2 fwd = -o;
-			const DVector2 right(fwd.Y, -fwd.X);
-			// The player's spot: the eye <ahead> behind the hand; with the hand in
-			// line, the body shifted so the HAND is in front of the target.
-			// For a grip the hand is <metres> outside the object's pick box (the
-			// box GrabNear measures the palm to), not <metres> from its centre:
-			// a candelabrum's box is wider than the hand's reach.
-			double face = 0;
-			if (alignHand && c.want.actor != nullptr)
-			{
-				DVector3 lo, hi;
-				ObjectPickBox(c.want.actor, lo, hi);
-				const double hx = 0.5 * (hi.X - lo.X), hy = 0.5 * (hi.Y - lo.Y);
-				face = std::min(fabs(o.X) > 1e-6 ? hx / fabs(o.X) : 1e9, fabs(o.Y) > 1e-6 ? hy / fabs(o.Y) : 1e9);
-				if (face > 1e8) face = 0;
-			}
-			const DVector2 sxy = alignHand ? c.aim.XY() + o * (face + hand.metresOff + hand.ahead) - right * hand.right
-			                               : c.aim.XY() + o * (hand.ahead + hand.metresOff);
-			FString at;
-			at.Format("roth_vrpicktest:   %s heading %+.0f: stand (%.0f %.0f)", name.GetChars(), turn * (180.0 / M_PI), sxy.X, sxy.Y);
-			if (alignHand) at.AppendFormat(", the box's face %.1f from its centre", face);
-			sector_t *ss = g.level->PointInSector(sxy);
-			if (ss == nullptr) { Printf("%s -- no sector there\n", at.GetChars()); continue; }
-			const double fz = ss->floorplane.ZatPoint(sxy), cz = ss->ceilingplane.ZatPoint(sxy);
-			if (cz - fz < who->Height)
-			{
-				Printf("%s sector %d -- %.0f units floor to ceiling, the player needs %.0f\n", at.GetChars(), ss->sectornum, cz - fz, who->Height);
-				continue;
-			}
-			// The test grip hangs (TEST_UP + lift) metres under the eye, drawn
-			// through the level's pixel stretch (vr_handpose.cpp TestGrip), so in
-			// map units it is (up + lift units) / stretch below the eye: liftUnits
-			// is in the test grip's own units (VR_UnitsPerMeter now), which is
-			// what places the drawn palm -- and the palm GrabNear measures from --
-			// at the target's height.
-			//
-			// CAN A PLAYER'S HAND BE THERE? Not judged in those units: in flat the
-			// metre is the player's vr_vunits_per_meter (34), not the headset's,
-			// so the eye 144 units up would be 4.2 "metres" tall. The body's own
-			// measure is the eye: in the headset the original's eye height above
-			// the feet IS the player's head height (the eye anchor, hw_vrmodes.h
-			// VR_SetEyeHeightAnchor), at any units per metre. So the palm's height
-			// is judged as a fraction of the eye's height above the feet: from
-			// 0.25 (a hand at a low shelf, 0.40 m for a 1.60 m eye) to 1.25 (a
-			// raised hand, 2.00 m) -- the -1.2 / +0.4 m of a 1.60 m eye, as a
-			// proportion so it holds for every player and every scale.
-			const DVector3 eye(sxy.X, sxy.Y, fz + vh);
-			double liftUnits = 0;
-			if (alignHand)
-			{
-				liftUnits = (c.aim.Z - eye.Z) * ps - hand.up;
-				const double frac = vh > 1e-3 ? (c.aim.Z - fz) / vh : 0.0;
-				const double head = VR_MeasuredHeadHeight();
-				const FString body = head > 0.f ? FStringf("%.2f m on the measured %.2f m head", frac * head, (double)head)
-				                                : FString("no head measured");
-				if (frac < 0.25 || frac > 1.25)
-				{
-					Printf("%s sector %d, eye z %.0f (%.0f above the feet), target z %.0f -- the palm would be at %.2f of the eye's"
-						" height above the feet (%s; a hand reaches 0.25..1.25)\n", at.GetChars(), ss->sectornum, eye.Z, vh, c.aim.Z,
-						frac, body.GetChars());
-					continue;
-				}
-			}
-			const DVector3 hp = eye + DVector3(fwd.X, fwd.Y, 0) * hand.ahead + DVector3(right.X, right.Y, 0) * hand.right
-				+ DVector3(0, 0, (hand.up + liftUnits) / ps);
-			auto rayTo = [&](const DVector3 &st, Pick &got) -> bool
-			{
-				DVector3 d = c.aim - st;
-				const double len = d.Length();
-				if (len < 1e-6) { got = c.want; return true; }
-				return PickFrom(who, st, d / len, len + 64.0, got);
-			};
-			auto isTarget = [&](const Pick &got) -> bool
-			{
-				if (c.want.kind == Pick::Prop)
-					return got.kind == Pick::Prop && (got.actor == c.want.actor || objectNeeds(got.actor));
-				return got.kind == c.want.kind && got.line == c.want.line;
-			};
-			Pick seen;
-			if (!rayTo(eye, seen) || !isTarget(seen))
-			{
-				Printf("%s sector %d, eye z %.0f -- the eye sees %s\n", at.GetChars(), ss->sectornum, eye.Z,
-					seen.kind == Pick::Nothing ? "nothing" : FStringf("%s at %.1f", pickName(seen).GetChars(), seen.dist).GetChars());
-				continue;
-			}
-			if (!alignHand)
-			{
-				Pick byHand;
-				if (!rayTo(hp, byHand) || !isTarget(byHand))
-				{
-					Printf("%s -- the hand at (%.0f %.0f %.0f) sees %s\n", at.GetChars(), hp.X, hp.Y, hp.Z,
-						byHand.kind == Pick::Nothing ? "nothing" : FStringf("%s at %.1f", pickName(byHand).GetChars(), byHand.dist).GetChars());
-					continue;
-				}
-			}
-			// THE ORIGINAL'S CURSOR on it from that spot: a use for an item, a
-			// door, a face or "needs"; an examine for "examine".
-			const double zPlanar = (c.aim.XY() - sxy) | fwd;
-			Pick want = c.want;
-			want.hitPos = c.aim;
-			const CursorClass cc = ClassifyPick(want, who, PickDepthOfZ(zPlanar));
-			if (examine ? !cc.CanExamine() : !cc.CanUse())
-			{
-				Printf("%s -- cursor type %d shape 0x%x at depth %.0f (planar %.0f): %s refused\n", at.GetChars(), (int)cc.type,
-					(unsigned)cc.shape, cc.depth, zPlanar, examine ? "an examine" : "a use");
-				continue;
-			}
-			if (alignHand)
-			{
-				// GrabNear's choice from this hand (roth_vrpick.cpp).
-				std::vector<std::pair<double, AActor *>> near;
-				for (size_t sct = 0; sct < g.map.objects.size(); sct++)
-					for (size_t i = 0; i < g.map.objects[sct].size(); i++)
-					{
-						AActor *mo = FindObjectActor((int)sct, (int)i);
-						if (mo == nullptr || (mo->ObjectFlags & OF_EuthanizeMe)) continue;
-						DVector3 lo, hi;
-						ObjectPickBox(mo, lo, hi);
-						const double dx = std::max(0.0, std::max(lo.X - hp.X, hp.X - hi.X));
-						const double dy = std::max(0.0, std::max(lo.Y - hp.Y, hp.Y - hi.Y));
-						const double dz = std::max(0.0, std::max(lo.Z - hp.Z, hp.Z - hi.Z));
-						const double d = sqrt(dx * dx + dy * dy + dz * dz);
-						if (d <= hand.grabRadius) near.push_back({ d, mo });
-					}
-				std::sort(near.begin(), near.end(), [](const std::pair<double, AActor *> &x, const std::pair<double, AActor *> &y) { return x.first < y.first; });
-				AActor *taken = nullptr;
-				double takenD = 0;
-				CursorClass takenC;
-				for (const auto &n : near)
-				{
-					Pick p;
-					p.kind = Pick::Prop;
-					p.actor = n.second;
-					p.hitPos = n.second->PosPlusZ(n.second->Height * 0.5);
-					DVector2 u = (p.hitPos - hp).XY();
-					u = u.Length() < 0.05 ? fwd : u / u.Length();
-					const CursorClass oc = ClassifyPick(p, who, PickDepthOfZ((p.hitPos.XY() - sxy) | u));
-					if (!oc.CanUse()) continue;
-					taken = n.second; takenD = n.first; takenC = oc;
-					break;
-				}
-				Pick takenPick;
-				takenPick.kind = Pick::Prop;
-				takenPick.actor = taken;
-				if (taken == nullptr || !isTarget(takenPick))
-				{
-					Printf("%s, hand (%.0f %.0f %.0f) -- %d object(s) within %.1f of the hand; the grip would take %s\n", at.GetChars(),
-						hp.X, hp.Y, hp.Z, (int)near.size(), hand.grabRadius,
-						taken == nullptr ? "nothing usable" : FStringf("%s at %.1f (not a target)", pickName(takenPick).GetChars(), takenD).GetChars());
-					continue;
-				}
-				Printf("%s, hand (%.0f %.0f %.0f) at %.2f of the eye's height above the feet (test grip lift %.2f m at %.1f units"
-					" per metre) -- the grip would take %s at %.1f, within %.1f (cursor type %d shape 0x%x)\n",
-					at.GetChars(), hp.X, hp.Y, hp.Z, vh > 1e-3 ? (hp.Z - fz) / vh : 0.0, liftUnits / std::max(1e-3, hand.upm), hand.upm,
-					pickName(takenPick).GetChars(), takenD, hand.grabRadius, (int)takenC.type, (unsigned)takenC.shape);
-			}
-			else if (hand.clearRadius > 0)
-			{
-				FString block;
-				for (size_t sct = 0; sct < g.map.objects.size() && block.IsEmpty(); sct++)
-					for (size_t i = 0; i < g.map.objects[sct].size(); i++)
-					{
-						AActor *mo = FindObjectActor((int)sct, (int)i);
-						if (mo == nullptr || (mo->ObjectFlags & OF_EuthanizeMe) || (mo->renderflags & RF_INVISIBLE)) continue;
-						DVector3 lo, hi;
-						ObjectPickBox(mo, lo, hi);
-						const double dx = std::max(0.0, std::max(lo.X - hp.X, hp.X - hi.X));
-						const double dy = std::max(0.0, std::max(lo.Y - hp.Y, hp.Y - hi.Y));
-						const double dz = std::max(0.0, std::max(lo.Z - hp.Z, hp.Z - hi.Z));
-						if (dx * dx + dy * dy + dz * dz < hand.clearRadius * hand.clearRadius) { block.Format("object %d/%d", (int)sct, (int)i); break; }
-					}
-				if (!block.IsEmpty())
-				{
-					Printf("%s -- %s is within %.1f of the hand\n", at.GetChars(), block.GetChars(), hand.clearRadius);
-					continue;
-				}
-			}
-			aim = c.aim;
-			stand = DVector3(sxy.X, sxy.Y, fz);
-			hand.liftMetres = liftUnits / std::max(1e-3, hand.upm);
-			Printf("%s sector %d, eye z %.0f -- taken: cursor type %d shape 0x%x at depth %.0f\n", at.GetChars(), ss->sectornum, eye.Z,
-				(int)cc.type, (unsigned)cc.shape, cc.depth);
-			Printf("roth_vrpicktest: %d %s candidate(s), the %d%s nearest reachable from the test hand\n",
-				(int)cands.size(), kind, tried, tried == 1 ? "st" : tried == 2 ? "nd" : tried == 3 ? "rd" : "th");
-			return true;
-		}
-	}
-	Printf("roth_vrpicktest: %d %s candidate(s), none reachable from the test hand (%d tried)\n", (int)cands.size(), kind, tried);
-	return false;
-}
 
 void FireSectorTriggers(sector_t *sec, AActor *who, TrigEvent want)
 {
@@ -9661,10 +8913,6 @@ void TickLevelLogic(FLevelLocals *level)
 	// BeginLevel time.
 	ConsumeArrival();
 
-	// The VR hands' actors (roth_hands.h): before the menu and death returns
-	// below, so neither takes the hands away. Presentation only.
-	HandsTick(level);
-
 	// WHAT THE LOGIC ASKED FOR AND THIS PORT COULD NOT DO (g.unhandledOps; docs/PORT_GAPS.md 13): a line each time a
 	// count grows, so a session's log says which opcodes the original ran that ours refused. Once a second.
 	if ((level->maptime % 35) == 0)
@@ -9748,9 +8996,6 @@ void TickLevelLogic(FLevelLocals *level)
 	if (g_menus.IsOpen() || g_flow.Dying())
 	{
 		InterfaceTick(level);
-		PhysicsTick(level, false);   // the world holds: the hands go where the controllers go
-		VRPickTick(level, true);     // modal: no beam, no gestures
-		HeldTick(level, false);      // the held objects stand still (the match does not burn)
 		SoundTick(level);
 		MoviePump();
 		DrainTimedCommands(level);   // tests drive menus with roth_at
@@ -9758,12 +9003,9 @@ void TickLevelLogic(FLevelLocals *level)
 	}
 	if (invPause)
 	{
-		// Mode 3 (see above): the panel, its mouse (the hands), the speech.
+		// Mode 3 (see above): the panel, its mouse, the speech.
 		DrainTimedCommands(level);   // tests drive the inventory with roth_at
 		InterfaceTick(level);
-		PhysicsTick(level, false);
-		VRPickTick(level, false);
-		HeldTick(level, false);      // the Book in both hands, the popup beside it; the match does not burn while paused
 		SoundPauseTick(level);
 		MoviePump();
 		return;
@@ -9826,21 +9068,6 @@ void TickLevelLogic(FLevelLocals *level)
 	// The dialogue window and the inventory screen: after the chains, as the
 	// original's text pass follows its logic in the frame.
 	InterfaceTick(level);
-
-	// The VR hands' pointer and gestures (roth_vrpick.h): after the panels, so
-	// a panel that just opened owns the pointer this same tic. What a gesture
-	// fires runs its chain now; the effects it registers tick from the next.
-	// The hands' bodies and the loose items first (roth_physics.h): the picker then reads the hands where they stopped.
-	PhysicsTick(level, true);
-	VRPickTick(level, false);
-
-	// The candles' wicks (roth_candles.h): after every chain of the tic and the hands' uses, so the picture a
-	// chain's 0x0d or the actors' dressing put on a candle this tic is the one the per-wick picture stands in for.
-	CandlesTick(level);
-
-	// The held objects (roth_held.h): after the hands' uses and the candles, so the match struck this tic burns
-	// from the next and what each hand shows is what the original holds after every chain of the tic.
-	HeldTick(level, true);
 
 	// Realms' sound: the node pump (play_nearby_sfx_emitters, from
 	// update_player_tick, player.c:420), update_active_sounds, the doors.

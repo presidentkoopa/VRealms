@@ -14,7 +14,6 @@
 #include "roth_actors.h"
 #include "roth_runtime.h"
 #include "roth_objects.h"
-#include "roth_img3d.h"
 #include "roth_raw.h"
 #include "roth_dbase100.h"
 #include "roth_install.h"
@@ -24,9 +23,6 @@
 #include "roth_das.h"
 #include "roth_interface.h"
 #include "roth_inventory.h"
-#include "roth_hands.h"
-#include "roth_vrweapons.h"
-#include "roth_coltvr.h"
 
 #include "actor.h"
 #include "actorinlines.h"
@@ -293,8 +289,6 @@ struct State
 	// The held weapon's actor (RealmsHeld) and the cards built for weapons with
 	// no model: (picture, frame, vr) -> sprite bound to a card mesh.
 	AActor *held = nullptr;
-	int noPictureSaid = -1;   // the item last logged as drawn with no picture in VR (PresentHeld)
-	bool awayKeptWas = false; // the Colt kept drawn through the original's Away (PresentHeld), for its log line
 	std::map<std::pair<std::pair<int32_t, int>, std::pair<bool, const PClass *>>, int> cards;
 	int lastPull = -1, lastShot = -1, lastAmmo = -1, lastReload = -1, lastNoAmmo = -1, lastEquip = -1, lastCycleEnd = -1;
 };
@@ -376,9 +370,6 @@ void Dress(ObjectUid uid, const Object &o, AActor *mo, int playerView)
 	if (main != nullptr) mo->Scale = DVector2(main->info.unitsPerPixel, main->info.unitsPerPixel);
 	if (o.flags & 0x80) mo->renderflags |= RF_INVISIBLE;     // hidden (renderer.c:8035)
 	else mo->renderflags &= ~RF_INVISIBLE;
-	// An item's picture with a generated model (roth_img3d.h) wears the model; anything else gives one back.
-	if (views == 1 && g_actors.world.CreaturePictureOf(o, 0, false) == 0)
-		Img3dWearWorld(mo, (uint16_t)(o.textureIndex | (o.textureSource << 8)), o.rotation, o.FixedAngle());
 }
 
 // THE FRAME'S DRAW, once a tic after the tic's rules, whatever the number of
@@ -447,336 +438,27 @@ void DrawAndPresent(int ticks)
 		}
 }
 
-// THE WEAPON, once a tic after the tic's ticks (the original's frame runs
-// update_player_tick after tick_dynamic_entities): the trigger from the fire
-// button (BT_ATTACK -- in VR the main-hand trigger), the frame step with the
-// shot aimed from the hand ray in VR and from the view in flat, the recharge.
-// Everything it reads comes through the usercmd: the button and, in VR,
-// AttackAngle/AttackPitch, which the engine rebuilds from it on every peer.
-// THE VR HANDS AND THE ATTACK (owner, 2026-11-13: the trigger examines on either
-// hand and never sends attack unless that hand holds a drawn weapon; "physical
-// melee ... physical only"). The fire button (BT_ATTACK, in VR the main hand's
-// trigger through the binding) reaches the weapon only while it is allowed
-// (roth_vrpick.cpp VRPickTick: always in flat; in VR only while the main hand
-// holds a weapon). The hands' own attack is A FIST THAT LANDS (roth_gestures.cpp,
-// RSQ Melee's punch reader): where the original's cursor on what it met is an
-// attack target, the original's secondary click there -- trigger_weapon_fire
-// aimed at the cursor (game_core.c:673-685; roth_handclick.h) -- with the fist's
-// CONTACT as the aim: one TriggerFire at the next weapon tick, and the shot's
-// aim (PunchAimAt, roth_actors.h) held on that point until the shot leaves or
-// the fire cycle ends, as the original latches its aim at the trigger
-// (WC:893-896, the aim words read at the shot).
-static bool g_fireButtonAllowed = true;
-struct FireAt { bool pending = false, holding = false; double x = 0, y = 0, z = 0; };
-static FireAt g_fireAt;
-// THE STAFF SWUNG (owner 2026-11-16, chapter 2 Q10; roth_vrweapon.h 1b): the original's Staff has no melee, so a swing
-// that lands fires ADAM'S FISTS' attack as the original has it -- his own WeaponAction table (activate_weapon_item(0, 0)
-// parses it, WC:430), its first block: the bullet (i107: damage 100, life 8) and its sound, from his spot, aimed at the
-// contact exactly as the fist's (PunchAimAt) -- and the next one waits for that block's cycle (its picture's frames x its
-// rate, player.c:509-521). The Staff's own lock, charge and timing are not touched; a blow is refused while the Staff's
-// own shot cycles.
-struct BorrowedBlow { bool pending = false; double x = 0, y = 0, z = 0; int cycleLeft = 0; };
-static BorrowedBlow g_borrow;
-// THE FIST'S SHOT, FOLLOWED (a log only): the flying object the punch's attack spawned, every sweep it makes
-// (SweepLog below) until it is gone -- where it went, what stopped it (a wall, a floor, an object, the player), and
-// the object it hit. The PC run of d3eb1564: "the shot left" and the creature's health stayed 500.
-static ObjectUid g_fistShot = 0;
-static int g_fistShotTicks = 0;
-
-// A pass-through collision that logs the fist's shot's sweeps.
-class SweepLog : public ActorCollision
-{
-public:
-	ActorCollision *inner = nullptr;
-	ActorWorld *world = nullptr;
-	CollideAnswer Collide(const CollideQuery &q) override { return inner->Collide(q); }
-	SweepAnswer Sweep(const SweepQuery &q) override
-	{
-		const SweepAnswer a = inner->Sweep(q);
-		if (g_fistShot != 0 && q.self == g_fistShot)
-		{
-			g_fistShotTicks++;
-			int hs = -1, hi = -1;
-			if (a.hitObject != 0 && world != nullptr) world->Find(a.hitObject, &hs, &hi);
-			Printf("[roth_gestures] the fist's shot, tick %d: (%d %d %d) sector %d -> (%d %d %d) sector %d, %s%s\n", g_fistShotTicks,
-				(int)(int16_t)(q.x >> 16), (int)(int16_t)(q.y >> 16), (int)(int16_t)(q.z >> 16), q.sector, (int)(int16_t)(a.x >> 16),
-				(int)(int16_t)(a.y >> 16), (int)(int16_t)(a.z >> 16), a.sector,
-				a.hit == 0 ? "flying" : (a.hit & 2) ? (a.hitObject != 0 ? "HIT AN OBJECT" : "hit the player") : "stopped by a wall, floor or ceiling",
-				(a.hit & 2) && a.hitObject != 0 ? FStringf(" %d/%d", hs, hi).GetChars() : "");
-			if (a.hit != 0) g_fistShot = 0;
-		}
-		return a;
-	}
-};
-static SweepLog g_sweepLog;
-
-// THE GUN AIMS ALONG THE GUN (owner's W1, docs/VR_CHANGES_LEDGER.md row 33).
-// In VR the shot's direction is the main hand's aim and its start is the main
-// hand (ActorWorld::HandShot). The aim is the engine's stored attack pose,
-// which the usercmd carries to every peer (weaponyaw / weaponpitch ->
-// AttackAngle / AttackPitch, p_user.cpp UpdateCanonicalMainHandPose); the
-// start is AttackPos, the controller pose the engine itself shoots from in VR
-// (P_LineAttack, P_SpawnPlayerMissile). THE STORED CONVENTION (g_game.cpp
-// :1452-1455, and every reader of it in p_map.cpp / p_mobj.cpp: aim yaw =
-// AttackAngle + 90, the view-style pitch = -AttackPitch): AttackAngle is the
-// world yaw less 90 degrees and AttackPitch is positive UP. This tick used to
-// read them as the view's own (yaw less 90 again, pitch positive down), which
-// put a VR shot 90 degrees to the side and mirrored up for down.
-//
-// The original's climb (zvel = the rise a 128-unit run, WC:672-673) is held to
-// its view's +-126 (0x90a74) for the key's shot; a hand is not, so the hand's
-// climb is the tangent of its pitch, held only to +-0x1000 (88 degrees), which
-// keeps zvel * speed << 10 (roth_actor_tick.cpp FlyBullet) inside 32 bits for
-// any bullet speed byte. A creature's aimed shot is not limited either
-// (WC:700-712).
-//
-// THE FLAT AIM TEST (roth_gunaimtest, below): with roth_handtest's hands up in
-// flat, the main test hand stands in for the controller -- its actor's place is
-// the start, the test's pitch and yaw off the view the direction -- through
-// this same path, so a flat run on the owner's PC exercises it.
-struct GunAimTest { bool on = false; double pitch = 0.0, yaw = 0.0; };
-// Once roth_gunaimtest has been typed, the flat (original's) shots are logged too.
-bool g_gunAimLogFlat = false;
-GunAimTest g_gunAimTest;
-// The last hand shot, followed to where it ends (the log's "the shot ended").
-struct ShotTrack { bool on = false; ObjectUid object = 0; int16_t x0 = 0, y0 = 0, z0 = 0, x = 0, y = 0, z = 0; int sector = -1; int ticks = 0; };
-ShotTrack g_shotTrack;
-uint32_t g_shotSerialSeen = 0;
-
-void TrackHandShot()
-{
-	ActorWorld &w = g_actors.world;
-	if (!g_shotTrack.on) return;
-	int s = -1, i = -1;
-	const Object *o = w.Find(g_shotTrack.object, &s, &i);
-	if (o != nullptr && !(o->flags & 0x40))
-	{
-		g_shotTrack.x = o->x; g_shotTrack.y = o->y; g_shotTrack.z = o->z; g_shotTrack.sector = s;
-		g_shotTrack.ticks++;
-		return;
-	}
-	// The way it really went, measured from where it started to where it
-	// stopped, in the same two units as the start line.
-	const double dx = (double)g_shotTrack.x - g_shotTrack.x0, dy = (double)g_shotTrack.y - g_shotTrack.y0;
-	const double run = sqrt(dx * dx + dy * dy);
-	double yaw = atan2(dy, dx) * (180.0 / M_PI);
-	if (yaw < 0) yaw += 360.0;
-	const int ang = (int)lround((yaw - 90.0) * (512.0 / 360.0)) & 511;
-	Printf("[roth_gunaim] the shot ended at Realms %d,%d z %d (sector %d) after %d tic(s)%s: it travelled %.0f units along engine yaw %.1f"
-		" (angle %d of 512), rising %d (%.1f degrees)\n", g_shotTrack.x, g_shotTrack.y, g_shotTrack.z,
-		g_shotTrack.sector, g_shotTrack.ticks, o != nullptr ? " (its hit picture)" : "", run, yaw, ang,
-		(int)g_shotTrack.z - g_shotTrack.z0, run > 0.5 ? atan2((double)g_shotTrack.z - g_shotTrack.z0, run) * (180.0 / M_PI) : 0.0);
-	g_shotTrack.on = false;
-}
-
-// THE COLT AS A REAL M1911 IN VR (roth_coltvr.h, roth_colt.h): what the original's weapon is doing, for its rig.
-colt::Game ColtGame(uint32_t ev)
-{
-	const ActorWorld &w = g_actors.world;
-	const int qty = w.weapon.heldSlot >= 0 ? g_actors.host.SlotQuantity(w.weapon.heldSlot) : 0;
-	const int frames = w.weapon.sprite != 0 ? g_actors.host.WeaponFrames(w.weapon.sprite) : 0;
-	return colt::GameOf(w, qty, frames, ev);
-}
-
+// THE WEAPON, once a tic: the original's own (key_fire_weapon, WC:912), aimed by the view as the original aims it.
+// The original's view pitch: p looks up at atan(p / 128), held to +-126 (0x90a74). The yaw offset is 0: the shot
+// leaves along the player's own angle (spawn_projectile_from_aim, WC:620-634).
 void WeaponTick(int ticks)
 {
 	ActorWorld &w = g_actors.world;
 	AActor *pmo = ThePlayer(g_actors.level);
 	if (pmo == nullptr || pmo->player == nullptr) return;
-	const bool vr = pmo->OverrideAttackPosDir;
-	// The test hand (flat only): the main hand's actor, when roth_handtest shows it.
-	AActor *testHand = nullptr;
-	if (!vr && g_gunAimTest.on && VRHandTest_Active()) testHand = HandActor(VRHandPose_SideForRole(VR_MAINHAND));
-	const bool hand = vr || testHand != nullptr;
-	// The aim, in the view's own terms: world yaw, pitch positive DOWN.
-	DAngle aimYaw = pmo->Angles.Yaw, aimPitch = pmo->Angles.Pitch;
-	DVector3 handAt;
-	bool twoHand = false;
-	if (vr)
-	{
-		aimYaw = pmo->AttackAngle + DAngle::fromDeg(90.);
-		aimPitch = -pmo->AttackPitch;
-		handAt = pmo->AttackPos;
-		// THE SHOTGUN IN TWO HANDS (owner, chapter 2 Q9; roth_vrweapons.h): while the off hand holds the fore-end the
-		// shot leaves the rear hand along the line through the fore hand. Everything else is the original's.
-		double y = 0, p = 0;
-		DVector3 rear;
-		if (VRWeaponsTwoHandAim(y, p, rear))
-		{
-			aimYaw = DAngle::fromDeg(y);
-			aimPitch = DAngle::fromDeg(-p);
-			handAt = rear;
-			twoHand = true;
-		}
-		// THE COLT'S MESH (roth_coltvr.h): the shot leaves the drawn muzzle along the drawn bore.
-		else if (w.weapon.item0 == colt::kColt && ColtBoreAim(y, p, rear))
-		{
-			aimYaw = DAngle::fromDeg(y);
-			aimPitch = DAngle::fromDeg(-p);
-			handAt = rear;
-		}
-	}
-	else if (testHand != nullptr)
-	{
-		aimYaw = pmo->Angles.Yaw + DAngle::fromDeg(g_gunAimTest.yaw);
-		aimPitch = DAngle::fromDeg(-g_gunAimTest.pitch);
-		handAt = testHand->Pos();
-	}
-	// The original's view pitch: p looks up at atan(p / 128), +-126 (0x90a74).
-	double t = -aimPitch.Tan() * 128.0;
-	const double lim = hand ? 4096.0 : 126.0;
-	if (!(t <= lim)) t = lim;                                // (a NaN from a vertical aim goes up)
-	if (t < -lim) t = -lim;
+	double t = -pmo->Angles.Pitch.Tan() * 128.0;
+	if (!(t <= 126.0)) t = 126.0;                            // (a NaN from a vertical aim goes up)
+	if (t < -126.0) t = -126.0;
 	w.player.pitch = (int32_t)lround(t);
-	// spawn_projectile_from_aim takes its screen aim as an offset subtracted
-	// from the player's angle (WC:620-634): the aim's own angle, as that offset.
-	// The original's angle is the engine's yaw less 90, 512 a turn (SyncPlayer).
-	const int handAngle = (int)lround((aimYaw.Degrees() - 90.0) * (512.0 / 360.0)) & 511;
-	int32_t yawOffset = ((int)w.player.angle - handAngle) & 511;
-	if (yawOffset >= 256) yawOffset -= 512;
-	// The start: the hand, in the original's coordinates (its sector's shift
-	// taken off, as SyncPlayer does for the player).
 	w.handShot = ActorWorld::HandShot();
-	if (hand)
-	{
-		double dx = 0., dy = 0.;
-		sector_t *hs = g_actors.level->PointInSector(handAt.XY());
-		const Map *map = w.MapPtr();
-		if (hs != nullptr && map != nullptr && hs->Index() < (int)map->sectors.size()) SectorShift(hs->Index(), dx, dy);
-		w.handShot.on = true;
-		w.handShot.x = (int16_t)lround(handAt.X - dx);
-		w.handShot.y = (int16_t)lround(handAt.Y - dy);
-		w.handShot.z = (int16_t)floor(handAt.Z);
-	}
-	const bool button = (pmo->player->cmd.buttons & BT_ATTACK) && g_fireButtonAllowed;
-	// THE STAFF'S BORROWED BLOW (ActorsRequestBorrowedBlowAt), before the weapon's own tick.
-	if (g_borrow.cycleLeft > 0) g_borrow.cycleLeft -= ticks;
-	if (g_borrow.pending)
-	{
-		g_borrow.pending = false;
-		const Inventory *inv = InterfaceInventory();
-		const int adam = inv != nullptr ? (int)inv->AdamItemId() : 0;
-		WeaponAction fist[4];
-		const int n = adam > 0 ? ParseWeaponActions(TheDbase100(), adam, fist, 4) : 0;
-		const int32_t bullet = n > 0 ? fist[0].D(0x08) : 0;
-		if (n <= 0 || bullet == 0)
-			Printf("[roth_gestures] the staff's swing: Adam's fists (i%d) have no attack to borrow -- nothing fired\n", adam);
-		else if (w.weapon.lock != 0 || g_borrow.cycleLeft > 0)
-			Printf("[roth_gestures] the staff's swing: refused -- %s\n", w.weapon.lock != 0 ? "the Staff's own shot is cycling"
-				: FStringf("the fists' cycle is still running (%d ticks left)", g_borrow.cycleLeft).GetChars());
-		else
-		{
-			double dx = 0, dy = 0;
-			if (w.player.sector >= 0) SectorShift(w.player.sector, dx, dy);
-			const PunchAim a = PunchAimAt(w.player, (int16_t)lround(g_borrow.x - dx), (int16_t)lround(g_borrow.y - dy), (int32_t)lround(g_borrow.z));
-			const int32_t pitchWas = w.player.pitch;
-			const ActorWorld::HandShot handWas = w.handShot;
-			w.player.pitch = a.pitch;
-			w.handShot = ActorWorld::HandShot();             // from Adam's own spot, as the fist's
-			const int32_t sfx = fist[0].D(0x10);
-			if (sfx != 0) g_actors.host.WeaponSound(sfx - 1);   // WC:896-899
-			const int rate = fist[0].D(0x3c) != 0 ? fist[0].D(0x3c) : 8;
-			const int frames = g_actors.host.WeaponFrames(fist[0].D(0x00));
-			const int slot = w.FirePlayer((uint16_t)bullet, a.yawOffset);
-			const ActorWorld::ShotStart &st = w.lastShot;
-			g_fistShot = st.object;
-			g_fistShotTicks = 0;
-			g_borrow.cycleLeft = (frames > 0 ? frames : 1) * rate;
-			Printf("[roth_gestures] the staff's swing: Adam's fists' attack borrowed (fists i%d, bullet i%d, flying slot %d) from (%d %d %d) sector %d,"
-				" aimed at (%.0f %.0f %.0f), yaw offset %d, z speed %d%s; the next blow in %d ticks (%d frames x rate %d); the Staff (lock %d) untouched\n",
-				adam, (int)bullet, slot, st.x, st.y, st.z, st.sector, g_borrow.x, g_borrow.y, g_borrow.z, (int)a.yawOffset, (int)st.zvel,
-				st.object == 0 ? " -- NO FLYING OBJECT (spawn failed)" : "", g_borrow.cycleLeft, frames, rate, (int)w.weapon.lock);
-			w.player.pitch = pitchWas;
-			w.handShot = handWas;
-		}
-	}
-	// A FIST THAT LANDED (ActorsRequestFireAt): the original's aimed attack, its aim the contact.
-	if (g_fireAt.pending)
-	{
-		g_fireAt.pending = false;
-		const bool ready = w.weapon.lock == 0 && w.weapon.slots != 0;   // TriggerFire's own first gates (WC:781-783)
-		w.TriggerFire(0, 0);
-		g_fireAt.holding = ready && w.weapon.lock != 0;
-		Printf("[roth_gestures] the hand's attack (weapon i%d, bullet i%d): trigger_weapon_fire %s\n", (int)w.weapon.item0, (int)w.weapon.pendingDef,
-			g_fireAt.holding ? "pulled, aimed at the contact" : "refused by the original's weapon (still in its last swing, or no hands)");
-	}
-	else
-	{
-		// THE COLT'S REAL-PARTS RELOAD (roth_colt.h R4-R6): the new magazine seated is the original's reload, pulled
-		// once here; a pull the rig refuses is a dry click and never reaches the original's trigger.
-		const colt::Game cg = ColtGame(w.weaponEvents);
-		if (ColtReloadDue(cg))
-		{
-			const int q0 = cg.qty, m0 = cg.mags;
-			w.TriggerFire(0, 0);
-			const colt::Game c1 = ColtGame(w.weaponEvents);
-			ColtReloadDone(q0, m0, c1.qty, c1.mags, (int)w.weapon.lock);
-		}
-		else if (button && ColtPullReaches(cg)) w.TriggerFire(0, 0);   // key_fire_weapon (WC:912)
-	}
-	if (g_fireAt.holding)
-	{
-		double dx = 0, dy = 0;
-		if (w.player.sector >= 0) SectorShift(w.player.sector, dx, dy);
-		const PunchAim a = PunchAimAt(w.player, (int16_t)lround(g_fireAt.x - dx), (int16_t)lround(g_fireAt.y - dy), (int32_t)lround(g_fireAt.z));
-		yawOffset = a.yawOffset;
-		w.player.pitch = a.pitch;
-		// The fist's attack is the ORIGINAL's, from Adam's own spot (tools/actors_test/oracle/punch.sh): not a gun's
-		// start at the main hand (handShot, the gun-aim work), which would be off the bearing PunchAimAt measured.
-		w.handShot = ActorWorld::HandShot();
-	}
+	if (pmo->player->cmd.buttons & BT_ATTACK) w.TriggerFire(0, 0);   // key_fire_weapon (WC:912)
 	// This frame's own events (the tic's may already hold some): set aside, read, given back.
 	const uint32_t evBefore = w.weaponEvents;
 	w.weaponEvents = 0;
-	const uint32_t serialBefore = w.shotSerial;
-	const bool fistAim = g_fireAt.holding;
-	const PlayerView pv = w.player;
-	w.WeaponFrame(ticks, yawOffset);
-	const uint32_t evFrame = w.weaponEvents;
+	w.WeaponFrame(ticks, 0);
 	w.weaponEvents |= evBefore;
-	if (fistAim && w.shotSerial != serialBefore)
-	{
-		const ActorWorld::ShotStart &st = w.lastShot;
-		g_fistShot = st.object;
-		g_fistShotTicks = 0;
-		Printf("[roth_gestures] the fist's shot: from (%d %d %d) sector %d, the player at (%d %d %d) angle %u height %u; angle source %u (yaw offset %d),"
-			" z speed %d; aimed at (%.0f %.0f %.0f)%s\n", st.x, st.y, st.z, st.sector, pv.x, pv.y, pv.z, (unsigned)pv.angle, (unsigned)pv.height,
-			(unsigned)st.angleSource, (int)yawOffset, (int)st.zvel, g_fireAt.x, g_fireAt.y, g_fireAt.z, st.object == 0 ? " -- NO FLYING OBJECT (spawn failed)" : "");
-	}
-	if (g_fireAt.holding && ((evFrame & (ActorWorld::WE_SHOT | ActorWorld::WE_CYCLE_END)) || w.weapon.lock == 0))
-	{
-		g_fireAt.holding = false;
-		Printf("[roth_gestures] the fist's attack: %s\n", (evFrame & ActorWorld::WE_SHOT) ? "the shot left, aimed at the contact" : "the swing ended");
-	}
 	w.RechargeFrame(ticks);
-	ColtAfterWeapon(ColtGame(w.weaponEvents));
 	w.player.pitch = 0;
-	if (w.shotSerial != g_shotSerialSeen && !(hand || g_gunAimLogFlat)) g_shotSerialSeen = w.shotSerial;
-	if (w.shotSerial != g_shotSerialSeen)
-	{
-		// EVERY player shot is logged (the original's own flat shot too), in one
-		// convention: the Realms angle as the player's (0x90a8a, 512 a turn; the
-		// engine's yaw = angle * 360 / 512 + 90 degrees, SyncPlayer), so a hand
-		// shot and the flat shot from the same view compare number for number.
-		// spawn_projectile_from_aim's angle source IS that angle (player.angle -
-		// the yaw offset, WC:620-634); SpawnFlying negates it for the object's
-		// facing (EA:838), which is not printed.
-		g_shotSerialSeen = w.shotSerial;
-		const ActorWorld::ShotStart &st = w.lastShot;
-		const int ang = (int)(st.angleSource & 511);
-		Printf("[roth_gunaim] %s shot (weapon i%d) from Realms %d,%d z %d (sector %d)%s: angle %d of 512 = engine yaw %.1f (the view: %d = %.1f), climb %d a 128 run (aim pitch %.1f up)%s\n",
-			vr ? (twoHand ? "VR two-hand" : "VR") : (hand ? "test-hand" : "flat (the original's)"), (int)w.weapon.item0, st.x, st.y, st.z, st.sector,
-			hand ? (st.fromHand ? " -- the hand" : " -- the player's own start") : "",
-			ang, fmod(ang * 360.0 / 512.0 + 90.0, 360.0), (int)w.player.angle, fmod(w.player.angle * 360.0 / 512.0 + 90.0, 360.0),
-			(int)st.zvel, -aimPitch.Degrees(),
-			st.handBlocked ? " (the hand is beyond a wall, floor, ceiling or closed door from the player: the original's start)" : "");
-		g_shotTrack = ShotTrack();
-		g_shotTrack.on = st.object != 0;
-		g_shotTrack.object = st.object;
-		g_shotTrack.x0 = g_shotTrack.x = st.x; g_shotTrack.y0 = g_shotTrack.y = st.y; g_shotTrack.z0 = g_shotTrack.z = st.z; g_shotTrack.sector = st.sector;
-	}
-	w.handShot = ActorWorld::HandShot();
-	TrackHandShot();
 }
 
 // A card for a weapon with no model: the original's picture, frame `frame`,
@@ -828,7 +510,7 @@ int WeaponCard(const PClass *cls, int32_t sprite, int frame, bool vr)
 
 // THE HELD WEAPON IN THE WORLD. One RealmsHeld actor (RealmsWeapon<index>
 // when that class exists), told every tic what the original's weapon is
-// doing, and drawn at the main hand in VR, in front of the eye in flat.
+// doing, and drawn in front of the eye where the original draws it.
 void PresentHeld()
 {
 	ActorWorld &w = g_actors.world;
@@ -849,17 +531,9 @@ void PresentHeld()
 	PClassActor *cls = PClass::FindActor(FName(FStringf("RealmsWeapon%d", (int)pr.item).GetChars()));
 	if (cls == nullptr) cls = PClass::FindActor("RealmsHeld");
 	if (cls == nullptr) return;
-	// THE COLT AS ITS MESH IN VR (roth_coltvr.h): its own class when its model loaded; flat keeps the original's card.
-	PClassActor *coltCls = (pmo->OverrideAttackPosDir && pr.item == colt::kColt) ? ColtMeshClass() : nullptr;
-	if (coltCls != nullptr)
-	{
-		const AActor *cdef = GetDefaultByType(coltCls);
-		if (cdef != nullptr && cdef->SpawnState != nullptr && FindModelFrame(coltCls, cdef->SpawnState->sprite, 0, false) != nullptr) cls = coltCls;
-		else coltCls = nullptr;
-	}
 	AActor *&mo = g_actors.held;
 	if (mo != nullptr && (mo->ObjectFlags & OF_EuthanizeMe)) mo = nullptr;
-	if (mo != nullptr && mo->GetClass() != cls) { if (mo->GetClass() == ColtMeshClass()) ColtGunGone(); mo->Destroy(); mo = nullptr; }
+	if (mo != nullptr && mo->GetClass() != cls) { mo->Destroy(); mo = nullptr; }
 	if (mo == nullptr) mo = AActor::StaticSpawn(g_actors.level, cls, pmo->Pos(), NO_REPLACE);
 	if (mo == nullptr) return;
 
@@ -880,34 +554,9 @@ void PresentHeld()
 	mo->IntVar(FName("RealmsEquipTic")) = g_actors.lastEquip;
 	mo->IntVar(FName("RealmsCycleEndTic")) = g_actors.lastCycleEnd;
 
-	const bool vr = pmo->OverrideAttackPosDir;
-	// NO WEAPON PICTURE IN VR FOR ADAM'S FISTS OR THE COLT (owner 2026-11-16: "we should not use sprite layer for our
-	// meshes, and we should not draw sprite weapons for fist and pistol for now"): the hands are the fists, the mesh is
-	// the Colt. Their logic (frames, timing, fire, reload) runs as before; only the original's picture is not drawn.
-	// Flat keeps the original's pictures (1:1).
-	const Inventory *invNow = InterfaceInventory();
-	const int adamItem = invNow != nullptr ? (int)invNow->AdamItemId() : 0;
-	const bool noPictureInVr = vr && ((adamItem != 0 && pr.item == adamItem) || (pr.item == colt::kColt && coltCls == nullptr));
-	if (noPictureInVr && g_actors.noPictureSaid != pr.item)
-	{
-		g_actors.noPictureSaid = pr.item;
-		Printf("[roth_colt] VR: no weapon picture for i%d (%s): %s\n", (int)pr.item, pr.item == adamItem ? "Adam's fists" : "the Colt",
-			pr.item == adamItem ? "the hands are the fists" : "its mesh did not load -- nothing is drawn rather than the picture");
-	}
-	if (!noPictureInVr) g_actors.noPictureSaid = -1;
-	// THE COLT'S MESH IN VR IS NEVER HIDDEN BY AWAY (owner 2026-11-23: "a gun in your hand must never vanish"). The
-	// original's Away (player.c:463-501: the weapon lowered off its 320 x 200 screen after 0x578 ticks without firing,
-	// until the next pull raises it) is a state of the flat picture; its logic -- the 25-tick Raise on the next pull, the
-	// timings -- still runs and is not touched; only the VR drawing keeps the gun in the hand. Flat keeps it 1:1.
-	const bool awayKept = coltCls != nullptr && pr.item == colt::kColt;
-	const bool hidden = (pr.state == ActorWorld::WS_AWAY && !awayKept) || pr.item == 0 || (pr.sprite == 0 && !awayKept) || pmo->health <= 0 || noPictureInVr;
-	const bool awayNow = awayKept && pr.state == ActorWorld::WS_AWAY;
-	if (awayNow && !g_actors.awayKeptWas)
-		Printf("[roth_colt] the original's weapon is Away (lowered after 0x578 ticks without a shot): the Colt stays drawn in the VR hand; the original's next pull raises it (its logic unchanged)\n");
-	g_actors.awayKeptWas = awayNow;
-	if (hidden) { mo->renderflags |= RF_INVISIBLE; if (coltCls != nullptr) ColtGunGone(); return; }
+	const bool hidden = pr.state == ActorWorld::WS_AWAY || pr.item == 0 || pr.sprite == 0 || pmo->health <= 0;
+	if (hidden) { mo->renderflags |= RF_INVISIBLE; return; }
 	mo->renderflags &= ~RF_INVISIBLE;
-	if (coltCls != nullptr) { ColtPresent(mo, ColtGame(ev)); return; }
 
 	// The modder's mesh when there is one: the class's own sprite, frame letter
 	// = the original's frame. Otherwise the card.
@@ -917,21 +566,12 @@ void PresentHeld()
 	if (stock >= 0 && FindModelFrame(cls, stock, frame, false) != nullptr) { mo->sprite = stock; mo->frame = (uint8_t)frame; }
 	else
 	{
-		const int card = WeaponCard(cls, pr.sprite, pr.frame, vr);
+		const int card = WeaponCard(cls, pr.sprite, pr.frame, false);
 		if (card < 0) { mo->renderflags |= RF_INVISIBLE; g_actors.host.counts["held weapon with no model and no picture"]++; return; }
 		mo->sprite = card;
 		mo->frame = 0;
 	}
 
-	if (vr)
-	{
-		// FollowHandMode 1: the model rides the main controller at draw rate.
-		// The actor stands at the shooting point so it is culled with the hand.
-		mo->FollowHandMode = 1;
-		mo->SetOrigin(pmo->AttackPos, true);
-		mo->Angles.Yaw = pmo->AttackAngle;
-	}
-	else
 	{
 		// In front of the eye, where the original's 320 x 200 picture stands:
 		// the card is laid out about the screen's centre, and the view's bob
@@ -1043,9 +683,6 @@ int ActorsLoosePicture(const char *name, const std::vector<uint8_t> &rowMajor, i
 void ActorsAddWeaponAmmo(int delta) { g_actors.world.weapon.ammo += delta; }
 
 // Outside the anonymous namespace: declared in roth_actors_engine.h (the MSVC link trap).
-void ActorsSetFireButtonAllowed(bool allowed) { g_fireButtonAllowed = allowed; }
-void ActorsRequestFireAt(double x, double y, double z) { g_fireAt.pending = true; g_fireAt.x = x; g_fireAt.y = y; g_fireAt.z = z; }
-void ActorsRequestBorrowedBlowAt(double x, double y, double z) { g_borrow.pending = true; g_borrow.x = x; g_borrow.y = y; g_borrow.z = z; }
 int ActorsTickCount() { return g_actors.ticks; }
 
 bool ActorsCreatureBody(int rothSector, int rothIndex, int &radius, int &height)
@@ -1073,16 +710,6 @@ bool ActorsObjectHealth(int rothSector, int rothIndex, int32_t &health, uint8_t 
 	return false;
 }
 
-bool ActorsHeldWeaponDrawn(int32_t &item, const char *&cls)
-{
-	item = 0;
-	cls = nullptr;
-	AActor *mo = g_actors.held;
-	if (mo == nullptr || (mo->ObjectFlags & OF_EuthanizeMe) || (mo->renderflags & RF_INVISIBLE) || (mo->FollowHandMode != 1 && mo->FollowHandMode != FOLLOWHAND_GRIP_MAIN)) return false;
-	item = mo->IntVar(FName("RealmsItem"));
-	cls = mo->GetClass()->TypeName.GetChars();
-	return item != 0;
-}
 
 void ActorsRebuildWeaponList()
 {
@@ -1167,10 +794,7 @@ void ActorsBeginLevel(Map &map, FLevelLocals *level, Log *log)
 	g_actors.world.Begin(&map, &TheDbase100(), &g_actors.tables, &g_actors.host);
 	delete g_actors.collision;
 	g_actors.collision = new SimpleCollision(&g_actors.world);
-	g_sweepLog.inner = g_actors.collision;
-	g_sweepLog.world = &g_actors.world;
-	g_fistShot = 0;
-	g_actors.world.SetCollision(&g_sweepLog);
+	g_actors.world.SetCollision(g_actors.collision);
 
 	// The pictures the actors wear, from both packs (ArtPacks).
 	g_actors.world.pictureClocks.clear();
@@ -1238,7 +862,6 @@ void ActorsEndLevel()
 	g_actors.dressed.clear();
 	g_actors.wearing.clear();
 	g_actors.cards.clear();
-	ColtEndLevel();
 	g_actors.held = nullptr;
 	g_actors.active = false;
 	g_actors.level = nullptr;
@@ -1409,22 +1032,3 @@ CCMD(roth_shoot)
 	roth::g_consoleQueue.push_back(c);
 }
 
-// roth_gunaimtest -- THE FLAT TEST of the VR hand's shot (WeaponTick above).
-// Test-only: inert until typed. While on, and while roth_handtest shows the
-// hands, the weapon's shot starts at the main test hand and leaves along
-// <pitch> (degrees, + up) and <yaw> (degrees, + left) off the view -- the path
-// a VR controller takes -- and the log says where it started and where it
-// ended ("[roth_gunaim] ..."); once typed, the flat (original's) shots are
-// logged the same way, in the same units. Fire it with roth_trigger.
-//   roth_gunaimtest on [pitch] [yaw]
-//   roth_gunaimtest off
-CCMD(roth_gunaimtest)
-{
-	if (argv.argc() < 2) { Printf("roth_gunaimtest on [pitch] [yaw] | off\n"); return; }
-	roth::g_gunAimLogFlat = true;   // from now on the flat shots are logged too, for comparison
-	if (!stricmp(argv[1], "off")) { roth::g_gunAimTest = roth::GunAimTest(); Printf("roth_gunaimtest: off\n"); return; }
-	roth::g_gunAimTest.on = true;
-	roth::g_gunAimTest.pitch = argv.argc() >= 3 ? atof(argv[2]) : 0.0;
-	roth::g_gunAimTest.yaw = argv.argc() >= 4 ? atof(argv[3]) : 0.0;
-	Printf("roth_gunaimtest: on, pitch %.1f up, yaw %.1f left of the view (needs roth_handtest)\n", roth::g_gunAimTest.pitch, roth::g_gunAimTest.yaw);
-}

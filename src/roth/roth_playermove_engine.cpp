@@ -6,8 +6,8 @@
 //   - keeps the port's copy of the original's memory current from the live level (sector and
 //     platform heights, +0x0c, the door bits and leaves, the objects, the creature pool, the 0x41
 //     shift, the dialogue freeze, the health);
-//   - turns the engine's command into the original's held keys (flat keys, sticks, jump, crouch;
-//     the VR real crouch) and folds the engine's yaw (mouse, headset, snap turn) into its angle;
+//   - turns the engine's command into the original's held keys (flat keys, sticks, jump, crouch)
+//     and folds the engine's yaw (mouse, headset, snap turn) into its angle;
 //   - runs two 70 Hz ticks and one frame of fts 2 a tic (GAME_core.md 2.3, option (a));
 //   - writes the result to the pawn: position (wrap- and room-shifted back to engine space), yaw,
 //     eye height.
@@ -48,33 +48,6 @@ extern float remote_movementForward, remote_movementSideways;   // the VR moveme
 // NOT ARCHIVED, any of them (CLAUDE.md: the ini is shared with the hands build).
 // roth_move_log 1: one line a tic with the original's position, angle, sector, heights, health.
 CVAR(Int, roth_move_log, 0, 0)
-// The VR real crouch: the head below this fraction of its measured standing height holds the
-// original's crouch key (Z). The original's crouched eye is 0x30 of 0x90, a third.
-CVAR(Float, roth_vr_crouch_fraction, 0.75f, 0)
-// THE VR TURN on Realms levels: Godot XR Tools' movement_turn.gd (hw_vrmodes.h VR_SetTurnOverride; owner 2026-11-24:
-// "start GETTING it"). roth_vr_turn 1 snap (XR Tools' default), 2 smooth, 0 the device's own. The snap's angle stays
-// the owner's 45 degrees (2026-11-13; XR Tools' default is 20); its repeat while held and the smooth rate are XR
-// Tools' defaults (0.2 s, 2 rad/s). Not archived (CLAUDE.md: the ini is shared).
-static void ApplyVRTurn();
-CUSTOM_CVAR(Float, roth_vr_snapturn, 45.f, CVAR_NOINITCALL) { ApplyVRTurn(); }
-// Default 0, the device's own snap (owner in the headset, 2026-11-24: "why am i constantly jumping": XR Tools' snap
-// fires past a 0.25 push and repeats every 0.2 s while held, where the device's fires at 0.6 once per push).
-CUSTOM_CVAR(Int, roth_vr_turn, 0, CVAR_NOINITCALL) { ApplyVRTurn(); }
-CUSTOM_CVAR(Float, roth_vr_turn_repeat, 0.2f, CVAR_NOINITCALL) { ApplyVRTurn(); }
-CUSTOM_CVAR(Float, roth_vr_smoothturn, 114.59f, CVAR_NOINITCALL) { ApplyVRTurn(); }
-
-static void ApplyVRTurn()
-{
-	if (!roth::PlayerMoveOwnsTurnKeys()) return;
-	VR_SetSnapTurnOverride(roth_vr_snapturn);
-	VRTurnOverride t;
-	t.mode = (roth_vr_turn == 1 || roth_vr_turn == 2) ? (int)roth_vr_turn : 0;
-	t.snapDegrees = roth_vr_snapturn > 0.f ? (float)roth_vr_snapturn : 45.f;
-	t.repeatSeconds = roth_vr_turn_repeat >= 0.f ? (float)roth_vr_turn_repeat : 0.2f;
-	t.smoothDegPerSec = roth_vr_smoothturn > 0.f ? (float)roth_vr_smoothturn : 114.59f;
-	VR_SetTurnOverride(t);
-}
-
 namespace roth
 {
 
@@ -126,8 +99,6 @@ struct State
 	double lastShiftX = 0., lastShiftY = 0.;
 	// the headset's moves since the last frame
 	double roomX = 0., roomY = 0.;
-	bool teleport = false;
-	DVector2 teleportTo = { 0., 0. };
 	int tics = 0;
 	bool tuned = false;          // the first map's tuning read (once a session)
 	bool sessionTuned = false;
@@ -309,7 +280,7 @@ void PlayerMoveBeginLevel(const Map &map, FLevelLocals *level, Log *log)
 	g_move.map = &map;
 	g_move.wrapX = map.wrapShiftX; g_move.wrapY = map.wrapShiftY;
 	g_move.held = 0; g_move.shift = false; g_move.crouchToggle = false;
-	g_move.teleport = false; g_move.roomX = g_move.roomY = 0.;
+	g_move.roomX = g_move.roomY = 0.;
 	g_move.tics = 0;
 	// The player's state is the game's, not the map's (the original's globals live across maps): only
 	// the image is rebuilt here. Position, angle and sector are taken from the pawn on the first tic.
@@ -323,10 +294,6 @@ void PlayerMoveBeginLevel(const Map &map, FLevelLocals *level, Log *log)
 	}
 	g_move.tuned = false;
 	g_move.active = true;
-	ApplyVRTurn();
-	Printf("[roth_move] VR turn: %s (XR Tools' movement_turn), snap %.0f degrees, repeat %.2f s, smooth %.0f degrees a second\n",
-		roth_vr_turn == 2 ? "smooth" : roth_vr_turn == 1 ? "snap" : "the device's own", (double)roth_vr_snapturn,
-		(double)roth_vr_turn_repeat, (double)roth_vr_smoothturn);
 	if (log != nullptr) log->Line("player movement: the original's (roth_playermove), %d sectors in its image", pm.SectorCount());
 }
 
@@ -391,15 +358,10 @@ void PlayerMoveTakeCmd(player_t *player)
 		if (cmd.buttons & BT_RIGHT) h |= 1u << MK_TURN_RIGHT;
 	}
 	if (cmd.buttons & BT_JUMP) h |= 1u << MK_JUMP;
-	// crouch: the held key, the engine's crouch toggle (consumed here), the headset's real crouch
+	// crouch: the held key, the engine's crouch toggle (consumed here)
 	if (player->crouching != 0 && player->crouching != 10) { g_move.crouchToggle = !g_move.crouchToggle; }
 	player->crouching = 0;
 	bool crouch = (cmd.buttons & BT_CROUCH) != 0 || g_move.crouchToggle;
-	if (VRMode::GetVRModeCached(true)->IsVR())
-	{
-		const float stand = VR_MeasuredHeadHeight(), now = VR_CurrentHeadHeight();
-		if (stand > 0.f && now > 0.f && now < stand * roth_vr_crouch_fraction) crouch = true;
-	}
 	if (crouch) h |= 1u << MK_CROUCH;
 	// THE ANALOG STICK in VR (MoveInput::analog; owner in the headset, 2026-11-24: "no analog movement"). The device's
 	// own movement-stick values (vk_openxrdevice.cpp: the movement hand's stick, its dead zone and curve, zero while
@@ -429,16 +391,9 @@ void PlayerMoveTakeCmd(player_t *player)
 bool PlayerMoveRenderMove(player_t *player, bool teleport, double dx, double dy)
 {
 	if (!PlayerMoveOwns(player)) return false;
-	if (teleport)
-	{
-		g_move.teleport = true;
-		g_move.teleportTo = player->mo->Pos().XY() + DVector2(dx, dy);
-	}
-	else
-	{
-		g_move.roomX += dx;
-		g_move.roomY += dy;
-	}
+	if (teleport) return true;     // no teleport: the original moves the player only by walking
+	g_move.roomX += dx;            // the headset's own moves in the room (the device's), as the player's
+	g_move.roomY += dy;
 	return true;
 }
 
@@ -506,27 +461,8 @@ void PlayerMoveTick(FLevelLocals *level)
 		g_move.yawFrac -= whole;
 	}
 
-	bool teleported = false;
-	if (g_move.teleport)
-	{
-		// The headset's teleport (an option, owner 2026-11-13): to the floor of the sector holding the
-		// target, as the original's own relocation puts a warped player (map_load.c:528-554 keeps the
-		// height above the floor; this stands him on it). Not through the collision: it is a jump.
-		g_move.teleport = false;
-		const sector_t *ts = level->PointInSector(g_move.teleportTo);
-		double ox, oy;
-		ToOriginal(ts != nullptr ? ts->Index() : -1, g_move.teleportTo.X, g_move.teleportTo.Y, ox, oy);
-		const uint16_t s = pm.Locate(W16((int)floor(ox)), W16((int)floor(oy)), W16((int32_t)pm.z >> 16), pm.sector);
-		if (s != 0)
-		{
-			pm.sector = s;
-			pm.x = (uint32_t)(int32_t)lround(ox * 65536.);
-			pm.y = (uint32_t)(int32_t)lround(oy * 65536.);
-			pm.z = (uint32_t)((uint32_t)(uint16_t)pm.SectorFloor(s) << 16);
-			pm.ResetQueues();
-			teleported = true;
-		}
-	}
+	const bool teleported = false;
+
 
 	// player_movement_tick twice (the 70 Hz ISR), then one frame of move_player_with_collision with
 	// fts 2 (GAME_core.md 2.3 option (a)).

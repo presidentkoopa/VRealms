@@ -30,14 +30,12 @@
 */
 
 #include "roth_objects.h"
-#include "roth_candles.h"
 #include "roth_runtime.h"   // SectorShift: sectors moved by roth_portals
 #include "roth_raw.h"
 #include "roth_das.h"
 #include "roth_install.h"
 #include "roth_texture.h"
 #include "roth_log.h"
-#include "roth_img3d.h"
 #include "roth_dbase100.h"    // TheDbase100: which objects are items (Pending::plainPicture)
 #include "roth_inventory.h"   // IsItemIdPickable
 #include "roth_actors_engine.h"   // ActorsBindLoadedObjects
@@ -214,7 +212,7 @@ struct Pending
 	// SpriteInfo::lateralOffset. Zero for all but a handful of entries.
 	double spriteOffsetX = 0;
 	bool   isMesh = false;
-	// The record's own words, for the item models (roth_img3d.h): the render id (+0x04 pair), its rotation byte
+	// The record's own words: the render id (+0x04 pair), its rotation byte
 	// and whether it is a fixed-angle quad.
 	uint16_t renderId = 0;
 	uint8_t  rotation = 0;
@@ -635,7 +633,7 @@ int BindMemoryMesh(const char *key, FMemoryMeshData &&data, PClassActor *cls, Lo
 	return spriteNum;
 }
 
-// A MODEL FILE BOUND TO AN OBJECT'S CLASS (the Colt lying in the world, roth_img3d.cpp): the file through the engine's
+// A MODEL FILE BOUND TO AN OBJECT'S CLASS: the file through the engine's
 // own loader (FindModel, which keeps one copy per path and name), its skin, the angle offsets of a MODELDEF block, on a
 // runtime sprite of this load, frame 0 of the file. -1 when the file is not there or the binding did not take.
 int BindModelFile(const char *key, const char *path, const char *file, const char *skin, PClassActor *cls, float angle, float pitch, float roll, Log *log)
@@ -697,7 +695,6 @@ void PrepareObjects(const Map &rm, TextureSet &levelArt, Log *log)
 	gPending.clear();
 	MarkSpriteTable();
 	ClearAddedSpriteModelFrames();
-	Img3dNewLoad();   // the item models' bindings went with the frames
 	// DBASE100 is game-global (ROTH.C loads it once at startup, game_core.c:1060); BeginLevel loads it on the first
 	// map, which is AFTER this. Which objects are items (Pending::plainPicture) needs it now: loaded here first, the
 	// same call, so BeginLevel finds it loaded. (STUDY1 is the first map: without this none of its items was one.)
@@ -1337,10 +1334,6 @@ void PrepareObjects(const Map &rm, TextureSet &levelArt, Log *log)
 	if (log && !gLogicSprites.empty())
 		log->Line("  logic sprites    %d texture word(s) pre-built for opcode 0x0d",
 			(int)gLogicSprites.size());
-
-	// THE CANDLES' PER-WICK PICTURES (roth_candles.h): composed now, from the same two packs, for the same
-	// reason as the logic sprites -- the packs do not outlive the load.
-	CandlesPrepare(rm, levelArt, haveShared ? &sharedArt : nullptr, log);
 }
 
 //==========================================================================
@@ -1493,7 +1486,7 @@ void SpawnPreparedObjects(FLevelLocals *Level)
 	// The Z check is the same idea a level up: an absolute Z that lands outside
 	// its own sector's floor-to-ceiling span is either a Z convention error or a
 	// prop the original hangs through a ceiling. Counted, not corrected.
-	int spawned = 0, failed = 0, wrongSector = 0, outsideSpan = 0, modelled = 0;
+	int spawned = 0, failed = 0, wrongSector = 0, outsideSpan = 0;
 	for (const Pending &p : gPending)
 	{
 		AActor *mo = AActor::StaticSpawn(Level, (p.plainPicture && p.rothIndex >= 0) ? TakeableClass() : cls, DVector3(p.x, p.y, p.z), NO_REPLACE);
@@ -1541,10 +1534,7 @@ void SpawnPreparedObjects(FLevelLocals *Level)
 		// and authoritative.
 		mo->SetZ(p.z);
 
-		// An item lying here that has a generated model (roth_img3d.h) wears it instead of its picture. The checks
-		// below keep the record's own z: a model moves the actor to the picture's bottom.
 		const double placedZ = p.z;
-		if (p.rothIndex >= 0 && !p.isMesh && Img3dWearWorld(mo, p.renderId, p.rotation, p.fixedAngle)) modelled++;
 
 		if (mo->Sector != nullptr && p.rothSector >= 0)
 		{
@@ -1575,8 +1565,6 @@ void SpawnPreparedObjects(FLevelLocals *Level)
 				wrongSector);
 			fprintf(f, "  z outside their own sector's floor-to-ceiling span        %d\n",
 				outsideSpan);
-			fprintf(f, "  items drawn with a generated model (roth_img3d)            %d\n",
-				modelled);
 			fclose(f);
 		}
 	}

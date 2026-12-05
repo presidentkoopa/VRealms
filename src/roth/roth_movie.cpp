@@ -7,7 +7,6 @@
 //
 
 #include "roth_movie.h"
-#include "roth_held.h"
 #include "vr_cinemascreen.h"
 #include "roth_install.h"
 #include "roth_interface.h"
@@ -143,7 +142,6 @@ void MoviePump()
 		gRunning = false;
 		CinemaScreen(false);
 		Printf("Realms: movies over, back to the level\n");
-		HeldMovieOver();   // a forced turn waiting for the black: the VR view takes it now (roth_held.h, owner Q7)
 	};
 	cutscene.runner = CreateRunner(true);
 	GC::WriteBarrier(cutscene.runner);

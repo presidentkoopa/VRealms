@@ -79,7 +79,7 @@
 //     last hover or click left them -> mouseX / mouseY.
 // Proof: tools/invdraw_test scripts/pointer.txt and busy.txt -- the original's own
 // handle_cursor_click at the same panel points (invprobe.c "ptr") against this,
-// reached through the VR hands' path (roth_panelmap.h + roth_invhand.h).
+// reached through the pointer path there (invdraw_diff.cpp PointerPath).
 //
 //---------------------------------------------------------------------------
 // SPDX-License-Identifier: GPL-3.0-or-later

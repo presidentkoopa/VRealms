@@ -37,7 +37,6 @@
 #include "vectors.h"   // DVector3, for ActivateLine's hit point
 #include "roth_surface.h"   // WallFace, for RegisterWallFace
 #include "roth_playermove_engine.h"   // the original's player movement, wired to the engine
-#include "roth_vrrules.h"   // L1's record (PickRecord)
 
 struct line_t;
 struct sector_t;
@@ -380,15 +379,7 @@ void ObjectPickBox(AActor *mo, DVector3 &lo, DVector3 &hi);
 // The running level's object record (sector, index) as the logic holds it now -- its art word, its id --
 // for presentation that must read the original's state (roth_candles.cpp). Null outside a level or range.
 struct Object;
-const Object *RuntimeObject(int rothSector, int rothIndex);
-// A Realms sector's live light byte (Sector::light, what the 0x1d ramps change), -1 for none. Read only.
-int RuntimeSectorLight(int rothSector);
 
-// A HAND LAID ON A WALL: the nearest Realms wall face or door leaf within
-// `radius` of the point `p` (a palm), measured in the map's plane, with `p`
-// inside that wall's height. Independent of which way the hand faces, which a
-// ray from the palm is not: a palm pressed on a door is level with it.
-bool PickTouchSurface(AActor *who, const DVector3 &p, double radius, Pick &out);
 
 // Act on a pick: faces go to the face dispatch WITH the hit position (which is
 // what finally lets the wall-band gate run), flats to UseFlatAt, leaves to
@@ -456,22 +447,13 @@ struct CursorClass
 	bool CanUse() const { return type == 3 && depth < 0x258; }
 };
 
-// z for a pick (see above): from the player's x,y along the ray's yaw (the
-// player's own yaw when the ray is nearly vertical).
-double PickPlanarZ(AActor *who, const DVector3 &hit, const DVector3 &rayDir);
 // The pick record's depth for that z: 2z + 64 (REMAROTH_MEASURED.md 13).
 inline double PickDepthOfZ(double z) { return 2.0 * z + 64.0; }
-// How long a ray in `rayDir` must be traced to reach the examine band's planar
-// edge (z 2468) from wherever on the player it starts.
-double PickTraceRange(const DVector3 &rayDir);
 
 // classify_cursor_target_object on a pick (its decision is roth_cursor.h, engine-free and
 // tested against the original's own text by tools/vrpick_test). `depth` is 2z + 64 (above).
 CursorClass ClassifyPick(const Pick &p, AActor *who, double depth);
 
-// L1's record for a pick (roth_vrrules.h Record): its type, the .RAW face, sector, object or door. False: no
-// Realms thing (the record's type 0).
-bool PickRecord(const Pick &p, rules::Record &out);
 
 // examine_object_under_cursor (E/input.c:979-1015): the right-click. The
 // examine trigger the pick matches (dispatch_entry_command_trigger_b) has its
@@ -480,92 +462,9 @@ bool PickRecord(const Pick &p, rules::Record &out);
 // something was examined.
 bool ExaminePick(const Pick &p, AActor *who);
 
-// THE EXAMINE RECORD the original's examine dispatcher (dispatch_entry_command_trigger_b, ExamineMatch) matches
-// for this pick now, 1-based; 0 none. The gestures' attempts check it is the record their zone names.
-uint16_t ExamineRecordOf(const Pick &p);
-// THE USE RECORD the original's use dispatcher matches for this pick now (dispatch_entry_command_trigger, UseMatch:
-// a face's or a flat's, box included; an object's first live click record), 1-based; 0 none. Read only. The
-// chapter-2 hands (roth_worldhands.cpp) ask it where a contact disc or a socket may send the one click.
-uint16_t UseRecordOf(const Pick &p);
-// The GZDoom side indices whose face carries a binding of trigger record `record` (the use and examine
-// channels' face lists). Read only; empty outside a level.
-void RecordSides(uint16_t record, std::vector<int> &sides);
-// A command record's base opcode (& 0x7f) and key (+0x08). False outside a level or range.
-bool RecordKey(uint16_t record, uint8_t &opcode, uint16_t &key);
-// A command record's word at byte offset `offset` (+0x06 up, as ROTH.C names them), live. Read only. The clock's hour
-// hand (roth_worldhands.cpp) reads its count record's +0x0a, the hour the face shows.
-bool RecordWord(uint16_t record, int offset, uint16_t &value);
-// A Realms sector's command id (its commandID), 0 for none.
-uint16_t RuntimeSectorId(int rothSector);
-
-// THINGS WORKED BY HAND (roth_handworks.cpp, docs/VR_HANDWORKS.md). Read only, except DoorHold / DoorTurnHeld.
-// A trigger record's chain as it runs (its links to the next trigger): each step's record, base opcode and key.
-// False: not a trigger record of this level. The hands read it to know a lock (a 0x27 testing an item in hand).
-struct ChainStep { uint16_t record = 0; uint8_t opcode = 0; uint16_t key = 0; };
-bool RecordChain(uint16_t record, std::vector<ChainStep> &out);
-// The door (its polyobject tag) a pick belongs to: its leaf, or the doorway's room face (a closed door, WORLD_DESIGN
-// 1.1). False: not a door.
-bool DoorTagOfPick(const Pick &p, int &tag);
-// A door's hinge as SwingDoor would turn it for `who`'s room (map units): the pivot, the closed leaf's direction from
-// the pivot to its latch end and its length, its sense (+1: opening turns it anticlockwise), how far it is open now
-// (degrees, 0..90 along its sense), its heights, and its swing's state.
-struct DoorHinge
-{
-	int tag = 0;
-	DVector2 pivot = DVector2(0, 0), closedDir = DVector2(1, 0);
-	double length = 0, zBottom = 0, zTop = 0;
-	int sense = 1;
-	double angleDeg = 0;
-	bool swinging = false, settledOpen = false, held = false, closing = false;
-	int swingSense = 0;
-	double remainingDeg = 0;
-};
-bool DoorHingeOf(int tag, AActor *who, DoorHinge &out);
-// Hold a door's leaf for a hand (its swing waits) or let it go (its swing finishes the arc from there); turn a held
-// leaf by `deltaDeg` (anticlockwise positive). po_man.h EV_HoldPoly / EV_TurnHeldPoly. False: no such door, or blocked.
-bool DoorHold(int tag, bool hold);
-bool DoorTurnHeld(int tag, double deltaDeg);
-// toggle_door_open_state on door `tag` (roth_runtime.cpp ToggleDoor): opening or open -> closing; closing -> opening.
-bool DoorToggle(int tag);
-
-// Debug only (roth_trigger_debug): print the surface-box decision a click at this pick would meet -- the hit
-// texel, each boxed record of the face's or the flat's use and examine channels inside or outside, and the
-// record each match walk stops at. Read-only; the VR hands call it when a press is refused, so a refused
-// press shows why.
-void ExplainSurfaceBox(const Pick &p);
-
-// Whether two picks name the same thing (a press that began on one target and
-// ended on another acts on neither). Compares identities, never dereferences.
-bool SamePickTarget(const Pick &a, const Pick &b);
 
 // A short name for a log line.
 const char *PickKindName(const Pick &p);
-
-// TEST INSTRUMENT (roth_vrpicktest seek): the nearest thing of a kind the
-// player can act on -- "item" a pickable object, "examine" an object the
-// original's cursor lets a click examine, "door" a door leaf's broad side,
-// "face" a wall face carrying a use trigger -- that the test hand can
-// reach from a spot `metresOff` in front of it, and that spot (on its floor).
-// The hand is placed relative to the eye (ahead, right, up, in units). With
-// clearRadius > 0 no other object may be within it of the hand (a grip test).
-// "needs": an object or a wall face whose USE chain tests item `needsItem`
-// with RAW 0x27 (the item-on-the-world test).
-// grabRadius > 0: a GRIP test on an object (the picker's palm reach, kGrabRadius): the hand is put in
-// line with the target at metresOff and raised or lowered to it; liftMetres is set to the lift the test
-// grip needs for that (VRHandTest_SetLift). upm: map units per metre.
-struct PickTestHand
-{
-	double ahead = 0, right = 0, up = 0, metresOff = 0, clearRadius = 0, grabRadius = 0, upm = 34.0;
-	int needsItem = 0;
-	double liftMetres = 0;   // out
-};
-bool PickTestTarget(const char *kind, AActor *who, PickTestHand &hand, DVector3 &aim, DVector3 &stand);
-
-// A test instrument for roth_vrpicktest texel (roth_vrpick.cpp), not a rule of the game: the point on Realms
-// face `rothFace` whose hit texel (the pick record's +4/+6, roth_surfbox.h) is (tx, ty) -- the middle of that
-// texel, on the first piece of the face that draws it -- and the face's outward direction. `check` is the
-// texel the click paths compute back at that point (WallHitTexel), so the log shows both.
-bool FaceTexelWorld(int rothFace, int tx, int ty, DVector3 &at, DVector2 &outward, int &checkX, int &checkY);
 
 // Notice a player crossing into a new sector, and fire that sector's 0x13
 // triggers. Call once per tic per player; it compares against the sector seen

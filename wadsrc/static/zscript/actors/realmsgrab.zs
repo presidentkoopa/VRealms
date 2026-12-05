@@ -1,7 +1,5 @@
 //
-// An item's picture lying in a Realms level. RSQ Distance Grab used to take these; since 2026-12-03 (owner: one grab
-// system) the hands' own pickup does (src/roth/roth_vrpick.cpp UpdatePickup / PickupGrip, the original's use on it),
-// and the class is a LoaderProp in all but name.
+// An item's picture lying in a Realms level: a LoaderProp in all but name, picked up by the original's use on it.
 //
 
 // A PICTURE OBJECT THAT IS AN ITEM (roth_objects.cpp Pending::plainPicture), spawned in place of LoaderProp, with

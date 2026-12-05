@@ -62,8 +62,6 @@
 #include "roth/roth_runtime.h"
 #include "roth/roth_interface.h"
 
-// src/roth/roth_coltvr.cpp (namespace roth, not anonymous): the Colt holds the shooting hand's button this tic
-namespace roth { bool ColtTakesUseKey(); bool VRPickHandsOwnTheWorld(); }
 #include "r_sky.h"
 #include "r_utility.h"
 #include "shadowinlines.h"
@@ -6787,30 +6785,10 @@ void P_UseLines(player_t *player)
 	bool foundline = false;
 	bool used = false;
 
-	// THE VR HANDS do not use through this key: every use a VR hand makes goes through the VR rules entry
-	// (roth_vrrules.h, L1; roth_vrpick.cpp RulesUse), behind the original's cursor gate. The hand-ray use that
-	// was here (roth_pick, roth::UseByHand) skipped that gate and was removed (docs/VR_INTERACTION.md P1).
 	// A Realms panel or dialogue under the pointer takes the press first: the
 	// choice menu, the inventory screen, a line waiting for a click. Inert
 	// unless a Realms game core is attached.
 	if (roth::InterfaceUse(player))
-	{
-		return;
-	}
-
-	// THE COLT'S BUTTON (src/roth/roth_coltvr.h, R8): while the Colt is drawn in the VR hands the shooting hand's lower
-	// face button is its magazine catch and slide stop. Its +use key (KEY_PAD_A / KEY_PAD_X) is still posted by the
-	// device; that press is the gun's, and uses nothing in the world. Inert in flat (no VR hands).
-	if (roth::ColtTakesUseKey())
-	{
-		return;
-	}
-
-	// VR FIRST (owner in the headset, 2026-11-24: "if we are going vr first then we should disable or i will unbind the
-	// use key so i have to use the gestures and world"): with the VR hands live the use key uses nothing in the world
-	// -- the hands and their gestures do. A panel, the inventory or a line waiting for a click (InterfaceUse above)
-	// still takes it. Flat play: the original's click, unchanged.
-	if (roth::VRPickHandsOwnTheWorld())
 	{
 		return;
 	}

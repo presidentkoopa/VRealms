@@ -73,23 +73,10 @@ void ActorsSetHudPanel(int32_t panel);
 int32_t ActorsActiveAmmoId();
 // g_active_weapon_ammo (0x83e6c) += delta (inventory.c:266, 441).
 void ActorsAddWeaponAmmo(int delta);
-// Is the held weapon's actor (RealmsHeld / RealmsWeapon<index>) drawn at the VR main hand this tic
-// (FollowHandMode 1, not hidden)? Then `item` is its DBASE100 index and `cls` its class name. The VR hands'
-// weapon grip reads it (roth_hands.cpp; UZDXREMA VRRig_HandHoldsWeapon: "a weapon DRAWN in that hand").
-bool ActorsHeldWeaponDrawn(int32_t &item, const char *&cls);
 // A picture that is not in the level's pack (an item's DBASE200 icon), registered once under `name` in the level
 // pack's palette, index 0 a hole; `rowMajor` w * h, rows top down (TextureSet::LoosePicture). For the held objects
 // (roth_held.cpp). Returns the texture's index (FTextureID::GetIndex), or -1 with no level pack open.
 int ActorsLoosePicture(const char *name, const std::vector<uint8_t> &rowMajor, int w, int h);
-// The VR hands and the attack (roth_vrpick.cpp): whether the fire button (BT_ATTACK) reaches
-// the weapon, and the hands' own attack -- A FIST THAT LANDED (roth_gestures.cpp): one
-// trigger_weapon_fire at the next weapon tick, its shot aimed at the contact (x, y, z map units).
-void ActorsSetFireButtonAllowed(bool allowed);
-void ActorsRequestFireAt(double x, double y, double z);
-// THE STAFF SWUNG (owner 2026-11-16, chapter 2 Q10): the original's Staff has no melee, so a staff that lands fires
-// ADAM'S FISTS' attack as the original has it (his own WeaponAction table, its first block: bullet i107), aimed at the
-// contact, at the next weapon tick; the Staff's own weapon state is not touched (roth_actors_engine.cpp WeaponTick).
-void ActorsRequestBorrowedBlowAt(double x, double y, double z);
 // A creature's slot for the object (sector, index): its health (+0x0c) and state (+0x08, 0x20 a corpse). False:
 // the object has no creature slot. For a log line (the gestures' punch: the health before and after).
 bool ActorsObjectHealth(int rothSector, int rothIndex, int32_t &health, uint8_t &state);

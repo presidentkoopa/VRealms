@@ -312,7 +312,7 @@ endif()
 list( APPEND PROJECT_LIBRARIES "zwidget" )
 list( APPEND PROJECT_LIBRARIES "webp" )
 list( APPEND PROJECT_LIBRARIES "ufbx" )	# RS FORK -- the FBX model loader (common/models/fbx_skinned.cpp)
-list( APPEND PROJECT_LIBRARIES "Jolt" )	# VRealms -- Jolt Physics: physical hands and objects (roth/roth_physics_core.cpp)
+list( APPEND PROJECT_LIBRARIES "Jolt" )	# VRealms -- Jolt Physics, kept for the new VR layer (VR_DESIGN.md)
 
 message("Building for target architecture: ${TARGET_ARCHITECTURE}")
 
@@ -985,25 +985,6 @@ set (PCH_SOURCES
 	roth/roth_invscreen.cpp
 	roth/roth_invdraw.cpp
 	roth/roth_uidraw.cpp
-	roth/roth_hands.cpp
-	roth/roth_darkness.cpp
-	roth/roth_vrpick.cpp
-	roth/roth_xrpose.cpp
-	roth/roth_gestures.cpp
-	roth/roth_vrweapons.cpp
-	roth/roth_coltvr.cpp
-	roth/roth_wicks.cpp
-	roth/roth_candles.cpp
-	roth/roth_heldlogic.cpp
-	roth/roth_held.cpp
-	roth/roth_worldhands.cpp
-	roth/roth_handworks.cpp
-	# The item models generated on the owner's PC (tools/img3d): the reader (engine-free, tools/img3d_test)
-	# and where they replace the item pictures.
-	roth/roth_img3d_core.cpp
-	roth/roth_img3d.cpp
-	roth/roth_physics_core.cpp
-	roth/roth_physics.cpp
 	roth/roth_menudraw.cpp
 	roth/roth_huddraw.cpp
 	roth/roth_dlgdraw.cpp

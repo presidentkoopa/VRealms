@@ -57,16 +57,7 @@ EXTERN_CVAR(Float, r_view_vstretch) // the flat projection's FY/FX (hw_entrypoin
 #include "r_data/r_translate.h"
 #include "v_video.h"
 #include "r_data/sprites.h"
-#include "r_data/models.h"          // the off hand's wrist, for the mount
 #include "r_data/vr_handpose.h"
-#include "r_data/vr_handpose_math.h"   // VRHandPose::SIDE_RIGHT
-#include "hw_vrmodes.h"             // VR_OFFHAND, VR_ScriptHaptic
-#include "hwrenderer/postprocessing/hw_postprocessshader.h"   // the low-health edge (GLDEFS RothLowHealth)
-EXTERN_CVAR(Bool, gl_custompost)   // file scope: inside the namespace it would name another variable
-#include "roth_hands.h"
-#include "roth_vrpick.h"            // VRPickHandRay: the hands' rays (PointerRays)
-#include "roth_img3d.h"             // the fly-in and the stow fly the item's model where it has one
-#include "roth_held.h"              // HeldCardMetres, HeldIconTexture: the size and picture of an item in the hand
 
 
 EXTERN_CVAR(Float, bb_scale)
@@ -165,10 +156,7 @@ struct Element
 
 // The pictures drawn as the original draws them, each through its own pair of
 // textures (see UploadPicture).
-enum PictureId { PIC_INVENTORY, PIC_CHOICES, PIC_LINE, PIC_TMSG, PIC_BOX0, PIC_BOX1, PIC_HUDTOP, PIC_HUDHELD, PIC_POPUP,
-	PIC_HUDTOP_MOUNTED,     // the top strip without the health panel, while the panel is on the off-hand mount
-	PIC_MOUNT_HEALTH,       // the health panel, cut from the top strip, on the mount
-	PIC_COUNT };
+enum PictureId { PIC_INVENTORY, PIC_CHOICES, PIC_LINE, PIC_TMSG, PIC_BOX0, PIC_BOX1, PIC_HUDTOP, PIC_HUDHELD, PIC_POPUP, PIC_COUNT };
 
 struct Fly
 {
@@ -177,29 +165,8 @@ struct Fly
 	int ticks = 0;          // 70 Hz ticks since start
 	FTextureID tex;
 	int bb = 0;
-	int hand = -1;          // VR: the hand it flies to (docs/VR_INTERACTION.md 1.5, D6); -1 the original's spot
 	int count = 0;          // fly-ins started, ever (a use asks whether it started one)
-	// THE MODEL (roth_img3d.h THE FLIGHTS): an item with a model flies as that model, from its size and facing as it
-	// lay to its size in the hand, turning to face the player; no billboard then.
-	int item = 0;
-	bool model = false;
-	double fromMetres = 0, toMetres = 0, fromYaw = 0;
 };
-
-// THE STOW (docs/VR_INTERACTION.md D7): an item put away is drawn from the hand into the coat. Presentation only.
-struct Stow
-{
-	bool active = false;
-	DVector3 from, to;
-	int tics = 0, total = 7;
-	int bb = 0;
-	int item = 0;
-	bool model = false;     // the item's model flies (roth_img3d.h THE FLIGHTS), not its picture
-	double metres = 0;
-};
-
-// The stow's flight over the shoulder (3b): long enough to see it go [R: a tuning number, D7 had 0.2 s for the coat].
-constexpr double kStowSeconds = 0.35;
 
 struct Ui
 {
@@ -250,9 +217,6 @@ struct Ui
 	InvMouse mouse;
 	// What that mouse reads of the dialogue (a busy line takes every click: InvMouse 15).
 	std::unique_ptr<InvMouseDialogueUi> mouseDlg;
-	// A VR hand drove the pointer on the panel last tic (roth_vrpick.cpp): the aim-pose / crosshair
-	// hover (UpdateHover) stands down, so the cursor follows the pointing finger alone.
-	bool handsDrivePointer = false;
 	std::vector<uint8_t> dbase200;
 	std::string dbase300Path;
 	bool attached = false;
@@ -263,29 +227,6 @@ struct Ui
 	InspectPopupView popup;
 	std::vector<uint8_t> popupFilm;                 // the close-up's GDV bytes (DBASE300 from its offset)
 	double popupIsr = 0.0;                          // GDV timer ticks (60 Hz) owed to the film
-	// THE POPUP PLACED IN THE HANDS (roth_held.cpp, the Book: owner Q8). Presentation only: the same billboard, the
-	// same picture and hit test (PlaneOf reads the billboard), standing at `popupAt` squared to the eye, its size
-	// times `popupScale`. Off: where the original's screen puts it (BuildPopup).
-	bool popupPlaced = false;
-	DVector3 popupAt;
-	double popupScale = 1.0;
-	double popupBaseW = 0.0, popupBaseH = 0.0;      // the billboard's size as BuildPopup made it
-	// A HELD ITEM BROUGHT TO THE EYES (roth_held.cpp, ledger row 37): the inventory opened as the 'I' key opens it,
-	// the original's primary click on its right-hand box (ClickHandBox: the examine of the right-hand item, its popup
-	// and first-look OnInspect), and the panel closed again as the original's close key does once that popup ends.
-	int eyeStep = 0;                                // 0 none, 1 opened, 2 clicked, 3 the popup is up
-	int eyeTics = 0;
-	int eyeItem = 0;
-	// A VIAL TIPPED AT THE MOUTH (roth_worldhands.cpp, the owner's Q26): the original's use on self of the right-hand
-	// item, by the original's own clicks -- the inventory opened, a secondary click on the right-hand box (its tab
-	// and entry brought into view, dialogue_ui.c:1704-1708), a secondary click on that entry's cell (onto the
-	// cursor, the hand emptied, :1768-1787), a primary click on the held cell (use_item_on_self, :1745-1747), and
-	// the close key.
-	int drinkStep = 0;                              // 0 none, 1 opened, 2 hand box clicked, 3 picked onto the cursor, 4 used
-	int drinkTics = 0;
-	int drinkItem = 0;
-	int drinkCell = -1;
-
 	FLevelLocals *level = nullptr;
 	std::vector<Element> elements;
 	std::string signature;
@@ -296,35 +237,13 @@ struct Ui
 
 	int hoverBb = 0;                                // the element the pointer is on
 	Fly fly;
-	Stow stow;
 	DVector3 pendingFlyFrom;
 	bool havePendingFly = false;
-	int pendingFlyHand = -1;        // InterfacePickupHand: the hand a use is made from
 	FTextureID pendingFlyTex = FNullTextureID();   // the picked object's own picture, when the render id finds none
-	double pendingFlyMetres = 0;    // the model the picked object wore: its size and facing as it lay (0: none)
-	double pendingFlyYaw = 0;
 
 	std::vector<std::vector<std::string>> queue;    // test commands, drained per tic
 	RealmsMenus *menus = nullptr;                   // roth_menus, owned by the runtime
 
-	// THE OFF-HAND MOUNT (owner's S1 / H1, docs/VR_CHANGES_LEDGER.md row 34).
-	// In VR the subtitle line and the health panel stand on a small panel over
-	// the off hand's wrist, facing the eye, instead of on the original's screen
-	// in front of it; flat keeps the original's screen. The pictures are the
-	// original's own, drawn by its routines (roth_dlgdraw, roth_huddraw), only
-	// placed and scaled here. `mounted` is decided at each rebuild (Signature).
-	bool mounted = false;
-	bool mountTest = false;                         // roth_mounttest: the flat test's stand-in (roth_handtest's off hand)
-	double mountLook = 0.0;                         // roth_mounttest look: metres from the eye to the mount's middle (0 off)
-	HudCanvas hudTopMounted, mountHealth;           // cut from hud.TopStrip()
-	uint32_t mountFrom = 0xffffffffu;               // the TopStrip() version they were cut from
-	struct MountPiece { int bb = 0; double w = 0, h = 0; };
-	MountPiece mountHealthBb, mountLineBb;
-	// The low-health cue (H1): a red screen edge (the RothLowHealth post-process
-	// shader) and a heartbeat on both controllers, below half -- standing in for
-	// the original's "low" bar picture, which is on the mount too.
-	bool lowCue = false;
-	int heartPhase = 0;
 };
 
 Ui U;
@@ -518,7 +437,7 @@ void Anchor(player_t *player)
 
 //==========================================================================
 //
-// The pointer: the main hand's beam in VR, the view flat.
+// The pointer: the view, as the original's crosshair.
 //
 //==========================================================================
 
@@ -529,23 +448,6 @@ bool PointerRays(player_t *player, Ray out[2], int &n)
 	n = 0;
 	if (player == nullptr || player->mo == nullptr) return false;
 	AActor *mo = player->mo;
-	if (VRHandPose_InputLive())
-	{
-		// THE HANDS' OWN RAYS (roth_vrpick.h VRPickHandRay): the drawn index finger, else the hand's frame.
-		// Not the aim pose's angles, whose stored pitch this read with the wrong sign (2026-11-16): a hand
-		// raised at a panel pointed below it. Index 0 is the main hand (the primary button), 1 the off hand.
-		for (int role = VR_MAINHAND; role <= VR_OFFHAND; role++)
-		{
-			DVector3 s, d;
-			// A hand with no ray keeps its index (its button) with a ray that meets nothing: every reader
-			// (HitElement, PanelRay) refuses a zero direction.
-			if (!VRPickHandRay(role, s, d)) { s = mo->Pos(); d = DVector3(0, 0, 0); }
-			out[n].start = s;
-			out[n].dir = d;
-			n++;
-		}
-		return true;
-	}
 	const DAngle y = mo->Angles.Yaw, p = mo->Angles.Pitch;
 	out[n].start = mo->Pos() + DVector3(0, 0, player->viewheight);
 	out[n].dir = DVector3(y.Cos() * p.Cos(), y.Sin() * p.Cos(), -p.Sin());
@@ -590,7 +492,7 @@ const Element *HitElement(const Ray &r)
 
 std::string Signature()
 {
-	std::string s = U.mounted ? "V|" : "";
+	std::string s;
 	const DialogueView v = U.dialogue.View();
 	char buf[96];
 	snprintf(buf, sizeof buf, "D%d/%d/%d/%d/%d|", (int)v.kind, v.page, v.highlighted, (int)v.color, (int)v.rows.size());
@@ -716,8 +618,6 @@ const UiCanvas *CanvasOf(int id)
 	case PIC_HUDTOP: return &U.hud.TopStrip();
 	case PIC_HUDHELD: return &U.hud.HeldIcon();
 	case PIC_POPUP: return &U.popup.painter.Presented();
-	case PIC_HUDTOP_MOUNTED: return &U.hudTopMounted;
-	case PIC_MOUNT_HEALTH: return &U.mountHealth;
 	default: return nullptr;
 	}
 }
@@ -753,7 +653,7 @@ FTextureID UploadPicture(int id)
 		}
 		p.active ^= 1;
 		FGameTexture *g = p.tex[p.active];
-		const bool hud = id == PIC_HUDTOP || id == PIC_HUDHELD || id == PIC_HUDTOP_MOUNTED || id == PIC_MOUNT_HEALTH;
+		const bool hud = id == PIC_HUDTOP || id == PIC_HUDHELD;
 		static_cast<PictureTexture *>(g->GetTexture())->SetPicture(*c, U.panelPal, hud ? U.hudBehind : nullptr);
 		g->SetSize(c->Width() > 0 ? c->Width() : 1, c->Height() > 0 ? c->Height() : 1);
 		g->CleanHardwareData();
@@ -857,300 +757,6 @@ void AddHeadPicture(int id)
 	}
 }
 
-//==========================================================================
-//
-// THE OFF-HAND MOUNT (owner's S1 and H1, docs/VR_CHAPTER01_SHADOWS.md 8.7,
-// docs/VR_CHANGES_LEDGER.md row 34). Not the original's: a VR placement.
-// What stands on it is the original's own -- the subtitle line as
-// render_text_ui draws it (roth_dlgdraw) and the health panel as
-// render_health_status_panel / render_player_health_bar draw it, "low"
-// picture and all (roth_huddraw), cut from the top strip where
-// blit_panel_image puts it -- scaled onto a panel over the off hand's wrist.
-// Its own: where it stands (above the wrist, the health panel over the line,
-// both centred), its size (roth_mount_mm a pixel, roth_mount_maxcm at most) and
-// that it turns to face the eye. Flat keeps the original's screen.
-//
-// THE OFF HAND, named so (owner: left-hand support comes later): the
-// controller VR_OFFHAND names, the left while the main hand is the right.
-//
-//==========================================================================
-
-// THE SIZE, IN METRES, the hands' own unit (VR_UnitsPerMeter; 34 a metre in
-// flat, as roth_vrpick's UPM), so the flat test shows the mount at the size the
-// headset does. The subtitle picture is the original's own: render_text_ui
-// draws the segment laid out to the whole 640-pixel screen (layout_timed_
-// message_text, dialogue_ui.c:344-480, width budget 640 - 12, at most 3 rows of
-// 11), so most of Adam's lines are ONE row 300 to 616 pixels long. It is not
-// re-wrapped (1:1); it is scaled: roth_mount_mm millimetres an original pixel,
-// and a picture wider than roth_mount_maxcm is scaled down to that width.
-// Live tuning for the headset; NOT archived (the owner's ini is shared).
-CUSTOM_CVAR(Float, roth_mount_mm, 0.55f, CVAR_NOINITCALL)      // mm an original pixel: an 11-pixel row is 6 mm
-{
-	if (self < 0.1f) self = 0.1f;
-	if (self > 3.0f) self = 3.0f;
-}
-CUSTOM_CVAR(Float, roth_mount_maxcm, 28.0f, CVAR_NOINITCALL)   // the widest a picture stands, cm
-{
-	if (self < 5.0f) self = 5.0f;
-	if (self > 100.0f) self = 100.0f;
-}
-CVAR(Float, roth_mount_liftcm, 6.0f, 0)                         // from the wrist to the mount's foot, cm
-
-double MountUpm()
-{
-	const double u = VR_UnitsPerMeter();
-	return u > 1e-3 ? u : 34.0;
-}
-
-// The mount is up: in VR with the off hand's actor drawn, or in the flat test
-// (roth_mounttest with roth_handtest's hands).
-bool MountWanted()
-{
-	if (U.level == nullptr) return false;
-	player_t *pl = U.level->GetConsolePlayer();
-	if (pl == nullptr || pl->mo == nullptr) return false;
-	const bool vr = VRHandPose_InputLive();   // a headset, or the controller-pose test (roth_xrpose)
-	if (!vr && !(U.mountTest && VRHandTest_Active())) return false;
-	AActor *ha = HandActor(VRHandPose_SideForRole(VR_OFFHAND));
-	return ha != nullptr && !(ha->renderflags & RF_INVISIBLE);
-}
-
-// The wrist of the off hand's drawn model (Root_joint), else its actor.
-bool MountWrist(DVector3 &out)
-{
-	const int side = VRHandPose_SideForRole(VR_OFFHAND);
-	AActor *ha = HandActor(side);
-	if (ha == nullptr) return false;
-	out = ha->Pos();
-	FModel *model = Model_ActorModel(ha);
-	FVRHandPoints pts;
-	DVector3 w;
-	if (model != nullptr && VRHandPose_FingerPoints(model, side, pts) && Model_ActorPointToWorld(ha, pts.wrist, w)) out = w;
-	return true;
-}
-
-// The frame a hand-locked billboard rides (g_levellocals.h BillboardHandFrame,
-// resolved by the renderer each frame): a point found this tic is stored in it,
-// so the panel stays on the wrist between tics (roth_vrpick.cpp does the same
-// for its beam). With no VR pose published (the flat test), world points.
-struct MountLock
-{
-	bool on = false;
-	DVector3 origin, fwd, right, up;
-	DVector3 Local(const DVector3 &w) const { const DVector3 d = w - origin; return DVector3(d | fwd, d | right, d | up); }
-};
-
-MountLock MountLockNow()
-{
-	MountLock L;
-	player_t *pl = U.level != nullptr ? U.level->GetConsolePlayer() : nullptr;
-	// The drawn off hand's frame (BillboardHandBasis), as the renderer resolves it; not the aim pose (2026-11-16).
-	// Only with live hands (a headset, or roth_xrpose): under roth_handtest the mount is placed in world
-	// points as before (its `look` placement below needs that).
-	if (pl == nullptr || pl->mo == nullptr || !VRHandPose_InputLive()) return L;
-	FBillboard probe;
-	probe.flags = BBFL_HANDOFF;
-	if (!BillboardHandBasis(probe, L.origin, L.fwd, L.right, L.up)) return L;
-	L.on = true;
-	return L;
-}
-
-// One of the original's pictures on the mount: a billboard that turns to the
-// eye, drawn over the world (the hand must not hide it), placed by TickMount.
-void AddMountPicture(int id, Ui::MountPiece &piece)
-{
-	piece = Ui::MountPiece();
-	const UiCanvas *c = CanvasOf(id);
-	if (c == nullptr || c->Width() <= 0 || c->Height() <= 0 || U.level == nullptr) return;
-	const FTextureID tex = UploadPicture(id);
-	if (!tex.isValid()) return;
-	// Square pixels in the headset's vertically stretched world (as ScreenUnitsPerPixel).
-	const double ps = r_viewpoint.ViewLevel ? r_viewpoint.ViewLevel->pixelstretch : 1.0;
-	const double upm = MountUpm();
-	double u = roth_mount_mm * 0.001 * upm;                    // map units an original pixel
-	const double maxw = roth_mount_maxcm * 0.01 * upm;
-	if (c->Width() * u > maxw) u = maxw / c->Width();
-	FBillboard bb;
-	bb.id = U.level->NextBillboardID++;
-	bb.width = c->Width() * u;
-	bb.height = c->Height() * u / (ps > 0.0 ? ps : 1.0);
-	bb.facing = BBF_CAMERA;
-	bb.payload = BB_TEXTURE;
-	bb.data = tex.GetIndex();
-	bb.color = PalEntry(255, 255, 255, 255);
-	bb.alpha = 1.0;
-	bb.flags = BBFL_PERSISTENT | BBFL_NOSAVE | BBFL_NODEPTH | BBFL_NOHIT;
-	bb.spawntic = U.level->maptime;
-	U.level->Billboards.Push(bb);
-	Element e;
-	e.bb = bb.id;
-	e.kind = E_PICTURE;
-	e.left = c->Left(); e.top = c->Top(); e.picW = c->Width(); e.picH = c->Height(); e.picture = id;
-	U.elements.push_back(e);
-	piece.bb = bb.id;
-	piece.w = bb.width;
-	piece.h = bb.height;
-}
-
-// Every tic: the mount's pieces over the wrist, stacked upward on the eye's
-// own up (the health panel over the line, as on the original's screen).
-void TickMount()
-{
-	if (!U.mounted || U.level == nullptr) return;
-	DVector3 wrist;
-	if (!MountWrist(wrist)) return;
-	player_t *pl = U.level->GetConsolePlayer();
-	if (pl == nullptr || pl->mo == nullptr) return;
-	const DVector3 eye = pl->mo->Pos() + DVector3(0, 0, pl->viewz - pl->mo->Z());
-	DVector3 view = wrist - eye;
-	const double vl = view.Length();
-	view = vl > 1e-6 ? view / vl : DVector3(1, 0, 0);
-	DVector3 up = DVector3(0, 0, 1) - view * view.Z;
-	const double ul = up.Length();
-	up = ul > 1e-6 ? up / ul : DVector3(0, 0, 1);
-	const MountLock L = MountLockNow();
-	const double upm = MountUpm();
-	const double gap = 0.008 * upm;                        // 8 mm between the line and the health panel
-	double at = roth_mount_liftcm * 0.01 * upm;
-	auto place = [&](Ui::MountPiece &p) {
-		if (p.bb == 0) return;
-		const DVector3 centre = wrist + up * (at + p.h * 0.5);
-		at += p.h + gap;
-		for (FBillboard &b : U.level->Billboards)
-		{
-			if (b.id != p.bb) continue;
-			b.flags = (b.flags & ~BBFL_HANDANY) | (L.on ? BBFL_HANDOFF : 0);
-			b.pos = L.on ? L.Local(centre) : centre;
-			b.drawPos = centre;
-			break;
-		}
-	};
-	place(U.mountLineBb);
-	place(U.mountHealthBb);
-
-	// roth_mounttest look (the flat test only): move the test off hand until the mount's middle
-	// stands straight ahead of the eye at the asked distance, the eye's own height -- measured on
-	// the mount as placed above, so the wrist joint's place in the hand does not matter.
-	if (U.mountTest && U.mountLook > 0.0 && VRHandTest_Active() && !L.on)
-	{
-		double total = 0.0;
-		if (U.mountLineBb.bb != 0) total += U.mountLineBb.h;
-		if (U.mountHealthBb.bb != 0) total += U.mountHealthBb.h + (U.mountLineBb.bb != 0 ? gap : 0.0);
-		const DVector3 mid = wrist + up * (roth_mount_liftcm * 0.01 * upm + total * 0.5);
-		const DAngle yaw = pl->mo->Angles.Yaw;
-		const DVector3 fwd(yaw.Cos(), yaw.Sin(), 0.0), right(yaw.Sin(), -yaw.Cos(), 0.0);
-		const DVector3 want = eye + fwd * (U.mountLook * upm);
-		const DVector3 err = (want - mid) / upm;                  // metres
-		const int side = VRHandPose_SideForRole(VR_OFFHAND);
-		double f = 0, r = 0, u = 0;
-		VRHandTest_Offset(side, f, r, u);
-		VRHandTest_SetOffset(side, f + (err | fwd) * 0.8, r + (err | right) * 0.8, u + err.Z * 0.8);
-	}
-}
-
-// The two pictures the mount needs from the top strip, cut again whenever the
-// HUD draws a new one: the health panel alone, and the strip without it.
-void DeriveMountCanvases()
-{
-	const HudCanvas &top = U.hud.TopStrip();
-	if (top.Version() == U.mountFrom) return;
-	U.mountFrom = top.Version();
-	int x = 0, y = 0, w = 0, h = 0;
-	U.hudTopMounted = top;
-	if (!U.hud.HealthPanelRect(x, y, w, h)) { U.mountHealth.SetRect(0, 0, 0, 0, false); return; }
-	const UiCanvas::Saved cut = top.SaveRegion(x, y, w, h);
-	U.mountHealth.SetRect(x, y, w, h, false);
-	U.mountHealth.RestoreRegion(cut);
-	UiCanvas::Saved none = cut;
-	std::fill(none.pix.begin(), none.pix.end(), (uint8_t)0);
-	std::fill(none.mask.begin(), none.mask.end(), (uint8_t)0);
-	U.hudTopMounted.RestoreRegion(none);
-}
-
-// THE LOW-HEALTH CUE (owner's H1). Below half -- the original's own test for
-// its "low" bar picture (HudPainter::HealthBarLow) -- while the mount is up:
-// the red edge (GLDEFS "RothLowHealth", a post-process pass over each eye) and
-// a heartbeat on both controllers. Its beat (a stronger then a weaker pulse,
-// 26 tics apart, about 80 a minute) is ours: the original has none.
-static const int HEART_PERIOD = 26, HEART_SECOND = 6;
-
-// What the edge's pass is, said once each time it is turned on (the first PC
-// run's captures showed no edge and the log said nothing about it).
-void ReportLowHealthEdge()
-{
-	int found = 0;
-	for (unsigned i = 0; i < PostProcessShaders.Size(); i++)
-	{
-		const PostProcessShader &sh = PostProcessShaders[i];
-		if (sh.Name.CompareNoCase("RothLowHealth") != 0) continue;
-		found++;
-		const PostProcessUniformValue *u = sh.Uniforms.CheckKey("uStrength");
-		Printf("[roth_mount] red edge: post-process pass %u of %u \"%s\", target %s, lump %s (version %d), enabled %d, game-owned %d,"
-			" uStrength %s %.2f; gl_custompost %d (the game's own pass runs either way)\n", i, PostProcessShaders.Size(), sh.Name.GetChars(),
-			sh.Target.GetChars(), sh.ShaderLumpName.GetChars(), sh.ShaderVersion, sh.Enabled ? 1 : 0, sh.GameOwned ? 1 : 0,
-			u == nullptr ? "MISSING" : (u->Type == PostProcessUniformType::Float ? "float" : "of another type"), u != nullptr ? u->Values[0] : 0.0,
-			gl_custompost ? 1 : 0);
-	}
-	if (found == 0)
-		Printf(TEXTCOLOR_RED "[roth_mount] red edge: NO post-process pass named RothLowHealth (%u passes; is wadsrc/static/gldefs.txt in the engine's pk3?)\n",
-			PostProcessShaders.Size());
-}
-
-// TEST ONLY, not archived: 0 off (the cue decides); 0 < v < 1.5 the edge at strength v whatever the health;
-// 2 the pass paints the picture solid red through its uniform; 3 the uniform-free twin pass
-// (RothLowHealthFixed) at full strength instead. Each says, in a capture, which link is broken.
-CVAR(Float, roth_lowedge_test, 0.0f, 0)
-
-void SetLowHealthEdge(bool on, double strength)
-{
-	const double t = roth_lowedge_test;
-	if (t > 0.0) { on = t < 2.5; strength = t; }
-	for (unsigned i = 0; i < PostProcessShaders.Size(); i++)
-	{
-		PostProcessShader &sh = PostProcessShaders[i];
-		if (sh.Name.CompareNoCase("RothLowHealthFixed") == 0) { sh.Enabled = t >= 2.5; sh.GameOwned = true; continue; }
-		if (sh.Name.CompareNoCase("RothLowHealth") != 0) continue;
-		sh.Enabled = on;
-		sh.GameOwned = true;
-		double *v = sh.Uniforms["uStrength"].Values;
-		v[0] = strength; v[1] = 0.0; v[2] = 0.0; v[3] = 1.0;
-	}
-}
-
-void TickLowHealthCue()
-{
-	// Whether the edge's pass is drawn at all: the count of game-owned passes drawn, said every
-	// second while the edge is wanted (PP_GameOwnedRuns, hw_postprocess.cpp).
-	static int lastRuns = 0, sayTic = 0;
-	const bool wanted = U.lowCue || roth_lowedge_test > 0.0f;
-	if (wanted && U.level != nullptr && U.level->maptime >= sayTic)
-	{
-		sayTic = U.level->maptime + TICRATE;
-		Printf("[roth_mount] red edge: game-owned post-process passes drawn %d time(s) in the last second (test %.1f)\n",
-			PP_GameOwnedRuns - lastRuns, (double)roth_lowedge_test);
-		lastRuns = PP_GameOwnedRuns;
-	}
-	if (roth_lowedge_test > 0.0f) SetLowHealthEdge(true, roth_lowedge_test);
-	else if (!U.lowCue) SetLowHealthEdge(false, 0.0);
-	const int32_t hp = PlayerHealth(), maxhp = PlayerMaxHealth();
-	const bool low = U.hudBound && U.mounted && hp > 0 && HudPainter::HealthBarLow(hp, maxhp);
-	if (low != U.lowCue)
-	{
-		U.lowCue = low;
-		U.heartPhase = 0;
-		Printf("[roth_mount] low-health cue %s (health %d of %d)\n", low ? "on" : "off", (int)hp, (int)maxhp);
-		if (!low) SetLowHealthEdge(false, 0.0);
-		else { SetLowHealthEdge(true, 0.55); ReportLowHealthEdge(); }
-	}
-	if (!low) return;
-	const int ph = U.heartPhase;
-	U.heartPhase = (U.heartPhase + 1) % HEART_PERIOD;
-	if (ph == 0) { VR_ScriptHaptic(VR_MAINHAND, 0.7, 60.0); VR_ScriptHaptic(VR_OFFHAND, 0.7, 60.0); }
-	if (ph == HEART_SECOND) { VR_ScriptHaptic(VR_MAINHAND, 0.45, 45.0); VR_ScriptHaptic(VR_OFFHAND, 0.45, 45.0); }
-	const bool beat = ph < 3 || (ph >= HEART_SECOND && ph < HEART_SECOND + 3);
-	SetLowHealthEdge(true, beat ? 0.8 : 0.55);
-}
-
 // The dialogue text: the original's renderers (roth_dlgdraw) over the
 // records roth_dialogue keeps (byte for byte the original's), each a picture.
 void BuildDialogue()
@@ -1182,9 +788,7 @@ void BuildDialogue()
 	const int seg = U.dialogue.SegmentIndex();
 	if (seg < 0 || seg >= (int)U.dialogue.Segments().size()) return;
 	U.linePainter.RenderTextUiSegment(U.dialogue.Segments()[(size_t)seg], U.screen.IsOpen(), 480 >> 1, 0, 480);
-	// VR: on the off-hand mount (owner's S1), the same picture.
-	if (U.mounted) AddMountPicture(PIC_LINE, U.mountLineBb);
-	else AddHeadPicture(PIC_LINE);
+	AddHeadPicture(PIC_LINE);
 }
 
 void BuildTimedMessage()
@@ -1272,27 +876,6 @@ void PanelClick(int px, int py, int button)
 	Printf("[roth_ui] panel click at %d,%d (button %d): action 0x%x\n", px, py, button, U.mouse.lastAction);
 }
 
-// The popup's billboard where the hands hold it (InterfacePopupPlace), or back where BuildPopup put it.
-void ApplyPopupPlacement()
-{
-	if (U.level == nullptr) return;
-	for (const Element &e : U.elements)
-	{
-		if (e.kind != E_POPUP) continue;
-		for (FBillboard &b : U.level->Billboards)
-		{
-			if (b.id != e.bb) continue;
-			if (U.popupPlaced && U.popupBaseW > 0.0)
-			{
-				b.pos = b.drawPos = U.popupAt;
-				b.facing = BBF_CAMERA;
-				b.width = U.popupBaseW * U.popupScale;
-				b.height = U.popupBaseH * U.popupScale;
-			}
-		}
-	}
-}
-
 void BuildPopup()
 {
 	if (!U.popup.painter.IsOpen()) return;
@@ -1302,11 +885,6 @@ void BuildPopup()
 	// front of the inventory panel it opens over. A click on it is the
 	// original's hit test (InspectPopupPainter::HitTest).
 	AddWorldPicture(PIC_POPUP, 0, 0, 2.0, E_POPUP, true);
-	U.popupBaseW = U.popupBaseH = 0.0;
-	if (!U.elements.empty() && U.elements.back().kind == E_POPUP && U.level != nullptr)
-		for (FBillboard &b : U.level->Billboards)
-			if (b.id == U.elements.back().bb) { U.popupBaseW = b.width; U.popupBaseH = b.height; break; }
-	ApplyPopupPlacement();
 }
 
 // A DBASE100 interface text, resolved as resolve_dbase100_text does
@@ -1416,14 +994,7 @@ void BuildMenu()
 void BuildHud()
 {
 	if (!U.hudBound || U.hudLevel == nullptr) return;
-	if (U.mounted)
-	{
-		// VR: the health panel on the off-hand mount (owner's H1); the rest of
-		// the strip (the weapon panel) where it was.
-		AddHeadPicture(PIC_HUDTOP_MOUNTED);
-		AddMountPicture(PIC_MOUNT_HEALTH, U.mountHealthBb);
-	}
-	else AddHeadPicture(PIC_HUDTOP);
+	AddHeadPicture(PIC_HUDTOP);
 	AddHeadPicture(PIC_HUDHELD);
 }
 
@@ -1505,8 +1076,6 @@ void Rebuild(player_t *player)
 	else if (!U.anchored) Anchor(player);
 	ClearBillboards();
 	U.signature = sig;
-	U.mountHealthBb = Ui::MountPiece();
-	U.mountLineBb = Ui::MountPiece();
 	// The death wait is the original's mode 0x20, in which gameplay_frame_step
 	// still draws the HUD and render_text_ui(0) -- the death record's line and
 	// any timed message (game_core.c:477-497, 960-1003): those, and no box.
@@ -1686,14 +1255,10 @@ void UpdateHover(player_t *player)
 	{
 		if (U.menus->Current() != RealmsMenus::DEATH)   // the death wait has no pointer (game_core.c:986-1000)
 		{
-			// Every frame, as the loop does (:1591-1607): the first ray on the box. In VR the hands work the box as a
-			// panel (HANDPANEL_MENU) and set the pointer there.
-			if (!U.handsDrivePointer)   // the hands work the box as a panel (HANDPANEL_MENU): their pointer is set there
-			{
-				int hit = 0;
-				for (int i = 0; i < n && hit == 0; i++) hit = MenuHit(rays[i], i == 0 ? e : HitElement(rays[i]));
-				U.menus->PointerAt(hit);
-			}
+			// Every frame, as the loop does (:1591-1607): the first ray on the box.
+			int hit = 0;
+			for (int i = 0; i < n && hit == 0; i++) hit = MenuHit(rays[i], i == 0 ? e : HitElement(rays[i]));
+			U.menus->PointerAt(hit);
 		}
 		U.hoverBb = bb;
 		return;
@@ -1701,8 +1266,7 @@ void UpdateHover(player_t *player)
 	if (U.popup.Active())
 	{
 		// The popup's own pointer: its frames read it (handle_cursor_click's hover).
-		// A VR hand that is the pointer sets it itself (InterfaceHandPointer).
-		if (!U.handsDrivePointer) PopupPointerAt(rays, n, nullptr);
+		PopupPointerAt(rays, n, nullptr);
 		U.hoverBb = bb;
 		return;
 	}
@@ -1718,7 +1282,7 @@ void UpdateHover(player_t *player)
 	// (roth_vrpick.cpp). Outside the inventory, the game frame's own (game_core.c:556-569).
 	if (U.screen.IsOpen() && !U.screen.PopupUp())
 	{
-		if (n > 0 && !U.handsDrivePointer)
+		if (n > 0)
 		{
 			int px = PANEL_NOWHERE, py = PANEL_NOWHERE;
 			InventoryPointerAt(rays[0], px, py);
@@ -1745,18 +1309,11 @@ static const uint8_t kFlyFrac[0x1c] = {
 	70, 65, 60, 55, 50, 45, 40, 35, 30, 25, 20, 15, 10, 5,
 };
 
-// VR (docs/VR_INTERACTION.md 1.5, D6): the same flight, the same 0x1c ticks and fractions, aimed at the palm of the
-// hand that made the use instead of the original's spot in front of the camera; it lands in that hand.
-bool FlyTarget(player_t *player, DVector3 &target)
+// The original's spot: 64 units in front of the player, 0x50 up (inventory.c:106-139).
+DVector3 FlyTarget(player_t *player)
 {
 	AActor *mo = player->mo;
-	if (U.fly.hand >= 0)
-	{
-		VRPickHand h;
-		if (VRPickHandNow(U.fly.hand, h) && h.havePoints) { target = h.palm; return true; }
-	}
-	target = mo->Pos() + DVector3(mo->Angles.Yaw.Cos(), mo->Angles.Yaw.Sin(), 0) * 64.0 + DVector3(0, 0, 0x50 * 0.5);
-	return true;
+	return mo->Pos() + DVector3(mo->Angles.Yaw.Cos(), mo->Angles.Yaw.Sin(), 0) * 64.0 + DVector3(0, 0, 0x50 * 0.5);
 }
 
 void TickFly(player_t *player)
@@ -1765,60 +1322,18 @@ void TickFly(player_t *player)
 	FBillboard *bb = nullptr;
 	for (FBillboard &b : U.level->Billboards) if (b.id == U.fly.bb) { bb = &b; break; }
 	U.fly.ticks += 2;
-	if (U.fly.ticks >= 0x1c || (bb == nullptr && !U.fly.model) || player == nullptr || player->mo == nullptr)
+	if (U.fly.ticks >= 0x1c || bb == nullptr || player == nullptr || player->mo == nullptr)
 	{
 		if (bb != nullptr)
 			for (unsigned i = 0; i < U.level->Billboards.Size(); i++)
 				if (U.level->Billboards[i].id == U.fly.bb) { U.level->Billboards.Delete(i); break; }
 		U.fly.active = false;
-		const int hand = U.fly.hand;
-		U.fly.hand = -1;
-		if (hand >= 0) VRPickPickupLanded(hand);
 		return;
 	}
-	DVector3 target;
-	FlyTarget(player, target);
+	const DVector3 target = FlyTarget(player);
 	const double f = kFlyFrac[U.fly.ticks] / 128.0;
 	const DVector3 pos = target + (U.fly.from - target) * f;
-	if (U.fly.model)
-	{
-		// The original's flight and fractions; the model shrinks or grows to its size in the hand and turns its front
-		// to the player as it comes.
-		const double toYaw = player->mo->Angles.Yaw.Degrees() + 180.0;
-		const double turn = remainder(toYaw - U.fly.fromYaw, 360.0);
-		const double metres = U.fly.toMetres + (U.fly.fromMetres - U.fly.toMetres) * f;
-		if (!Img3dFlyShow(U.level, 0, U.fly.item, pos, U.fly.fromYaw + turn * (1.0 - f), metres)) U.fly.model = false;
-		return;
-	}
 	if (bb != nullptr) bb->pos = pos;
-}
-
-// D7: the item's picture from the hand into the coat, shrinking, over kStowTics; then gone.
-void TickStow()
-{
-	if (!U.stow.active || U.level == nullptr) return;
-	FBillboard *bb = nullptr;
-	for (FBillboard &b : U.level->Billboards) if (b.id == U.stow.bb) { bb = &b; break; }
-	if (++U.stow.tics >= U.stow.total || (bb == nullptr && !U.stow.model))
-	{
-		for (unsigned i = 0; i < U.level->Billboards.Size(); i++)
-			if (U.level->Billboards[i].id == U.stow.bb) { U.level->Billboards.Delete(i); break; }
-		U.stow.active = false;
-		return;
-	}
-	const double t = (double)U.stow.tics / U.stow.total;
-	const DVector3 pos = U.stow.from + (U.stow.to - U.stow.from) * t;
-	if (U.stow.model)
-	{
-		// 3b: over the shoulder into the backpack, shrinking as it goes behind the head.
-		AActor *pmo = U.level->GetConsolePlayer() != nullptr ? U.level->GetConsolePlayer()->mo : nullptr;
-		const double yaw = pmo != nullptr ? pmo->Angles.Yaw.Degrees() + 180.0 : 0.0;
-		if (!Img3dFlyShow(U.level, 1, U.stow.item, pos, yaw, U.stow.metres * (1.0 - 0.6 * t))) U.stow.model = false;
-		return;
-	}
-	if (bb == nullptr) return;
-	bb->pos = pos;
-	bb->width = bb->height = 12.0 * (1.0 - 0.8 * t);
 }
 
 void StartFly(const DVector3 &from, uint16_t renderId)
@@ -1827,41 +1342,11 @@ void StartFly(const DVector3 &from, uint16_t renderId)
 	if (U.fly.active)
 		for (unsigned i = 0; i < U.level->Billboards.Size(); i++)
 			if (U.level->Billboards[i].id == U.fly.bb) { U.level->Billboards.Delete(i); break; }
-	// The item's own model, where the owner's PC made one (roth_img3d.h): it leaves where it lay as it lay.
-	const int item = U.db != nullptr ? U.db->FindItemByRenderId(renderId) : 0;
-	if (item > 0 && Img3dHas(item))
-	{
-		AActor *pmo = U.level->GetConsolePlayer() != nullptr ? U.level->GetConsolePlayer()->mo : nullptr;
-		U.fly.active = true;
-		U.fly.from = from;
-		U.fly.ticks = 0;
-		U.fly.bb = 0;
-		U.fly.hand = U.pendingFlyHand;
-		U.fly.count++;
-		U.fly.item = item;
-		U.fly.model = true;
-		U.fly.toMetres = Img3dHandMetres(item, HeldCardMetres(item));
-		U.fly.fromMetres = U.pendingFlyMetres > 0 ? U.pendingFlyMetres : U.fly.toMetres;
-		U.fly.fromYaw = U.pendingFlyMetres > 0 ? U.pendingFlyYaw : (pmo != nullptr ? pmo->Angles.Yaw.Degrees() + 180.0 : 0.0);
-		Img3dFlyShow(U.level, 0, item, from, U.fly.fromYaw, U.fly.fromMetres);
-		Printf("[roth_ui] the pickup flies to the %s as item %d's model (0x1c ticks, the original's fractions): %.2f m as it lay -> %.2f m in the hand\n",
-			U.fly.hand == 0 ? "main hand" : U.fly.hand == 1 ? "off hand" : "original's spot", item, U.fly.fromMetres, U.fly.toMetres);
-		return;
-	}
-	U.fly.model = false;
-	U.fly.item = item;
 	FTextureID tex = FNullTextureID();
 	const int sn = FindLogicSprite(renderId);
 	if (sn >= 0 && sn < (int)sprites.Size() && sprites[sn].numframes > 0)
 		tex = SpriteFrames[sprites[sn].spriteframes].Texture[0];
 	if (!tex.isValid()) tex = U.pendingFlyTex;   // the object as the world drew it (a type-4 pickup)
-	if (!tex.isValid() && item > 0)
-	{
-		// the item's inventory picture (DBASE200), which every item has
-		int w = 0, h = 0;
-		const int icon = HeldIconTexture(item, w, h);
-		if (icon >= 0) tex = FSetTextureID(icon);
-	}
 	if (!tex.isValid()) return;
 	FBillboard bb;
 	bb.id = U.level->NextBillboardID++;
@@ -1879,21 +1364,7 @@ void StartFly(const DVector3 &from, uint16_t renderId)
 	U.fly.from = from;
 	U.fly.ticks = 0;
 	U.fly.bb = bb.id;
-	U.fly.hand = U.pendingFlyHand;
 	U.fly.count++;
-	if (U.fly.hand >= 0) Printf("[roth_ui] the pickup flies to the %s hand as its picture (0x1c ticks, the original's fly-in aimed at its palm)\n", U.fly.hand == 0 ? "main" : "off");
-}
-
-// The item's picture (as the fly-in finds it), for the stow.
-FTextureID ItemPicture(int item)
-{
-	FTextureID tex = FNullTextureID();
-	const DbItem *rec = U.db != nullptr ? U.db->Item(item) : nullptr;
-	if (rec == nullptr) return tex;
-	const int sn = FindLogicSprite(rec->renderId);
-	if (sn >= 0 && sn < (int)sprites.Size() && sprites[sn].numframes > 0)
-		tex = SpriteFrames[sprites[sn].spriteframes].Texture[0];
-	return tex;
 }
 
 } // namespace
@@ -2018,113 +1489,10 @@ void InterfaceDialogueVoiceForceEnd(uint32_t eax, uint32_t edx) { U.dialogue.Dia
 int32_t InterfaceInventoryPanelOpen() { return U.screen.g_inventory_panel_open; }
 int32_t InterfaceInspectPopupActive() { return U.screen.g_inspect_popup_active; }
 
-bool InterfaceExamineRightHand(int item)
-{
-	if (!U.attached || U.eyeStep != 0 || U.drinkStep != 0) return false;
-	if (U.screen.IsOpen() || U.screen.PopupUp() || InterfacePointerBusy()) return false;   // a panel or a line already owns the pointer
-	U.screen.Open();
-	U.eyeStep = 1;
-	U.eyeTics = 0;
-	U.eyeItem = item;
-	Printf("[roth_ui] the item held to the eyes (%d): the inventory opened, its right-hand box clicked next\n", item);
-	return true;
-}
-
-bool InterfaceUseRightHandOnSelf(int item)
-{
-	if (!U.attached || U.eyeStep != 0 || U.drinkStep != 0) return false;
-	if (U.screen.IsOpen() || U.screen.PopupUp() || InterfacePointerBusy()) return false;   // a panel or a line already owns the pointer
-	U.screen.Open();
-	U.drinkStep = 1;
-	U.drinkTics = 0;
-	U.drinkItem = item;
-	U.drinkCell = -1;
-	Printf("[roth_ui] the item tipped at the mouth (%d): the inventory opened, its use on self by the original's clicks next\n", item);
-	return true;
-}
-
-static void TickDrink()
-{
-	if (U.drinkStep == 0) return;
-	U.drinkTics++;
-	auto stop = [](const char *why) {
-		if (U.screen.IsOpen()) U.screen.KeySelect();      // the original's close key (commits a held item back)
-		Printf("[roth_ui] the item tipped at the mouth: %s, the inventory closed\n", why);
-		U.drinkStep = 0;
-	};
-	if (!U.screen.IsOpen()) { U.drinkStep = 0; return; }
-	if (U.drinkStep == 1)
-	{
-		U.screen.ClickHandBox(1, InventoryScreen::SECONDARY);
-		Printf("[roth_ui] the item tipped at the mouth: the secondary click on the right-hand box (its tab and entry in view)\n");
-		U.drinkStep = 2;
-		return;
-	}
-	if (U.drinkStep == 2)
-	{
-		const int entry = U.screen.Entries().rightEntry;
-		const int cell = entry - U.screen.ScrollOffset();
-		if (entry < 0 || cell < 0 || cell >= InventoryScreen::CELLS) { stop("the right-hand item is not on the open tab's page"); return; }
-		U.drinkCell = cell;
-		U.screen.ClickCell(cell, InventoryScreen::SECONDARY);
-		Printf("[roth_ui] the item tipped at the mouth: the secondary click on its cell %d (entry %d): onto the cursor, held entry %d\n", cell, entry,
-			U.screen.HeldEntry());
-		U.drinkStep = 3;
-		return;
-	}
-	if (U.drinkStep == 3)
-	{
-		if (U.screen.HeldEntry() < 0) { stop("nothing came onto the cursor"); return; }
-		U.screen.ClickCell(U.drinkCell, InventoryScreen::PRIMARY);
-		Printf("[roth_ui] the item tipped at the mouth: the primary click on the held cell -- the original's use on self of item %d\n", U.drinkItem);
-		U.drinkStep = 4;
-		U.drinkTics = 0;
-		return;
-	}
-	if (U.screen.PopupUp() || U.popup.Active()) return;
-	if (U.drinkTics < 2) return;
-	stop("its use on self is over");
-}
-
-static void TickEyeExamine()
-{
-	if (U.eyeStep == 0) return;
-	U.eyeTics++;
-	if (U.eyeStep == 1)
-	{
-		if (!U.screen.IsOpen()) { U.eyeStep = 0; return; }
-		U.screen.ClickHandBox(1, InventoryScreen::PRIMARY);   // the original's examine of the right-hand item
-		Printf("[roth_ui] the item held to the eyes: the primary click on the right-hand box (the original's examine of item %d)\n", U.eyeItem);
-		U.eyeStep = 2;
-		U.eyeTics = 0;
-		return;
-	}
-	if (U.eyeStep == 2)
-	{
-		if (U.screen.PopupUp()) { U.eyeStep = 3; return; }
-		if (U.eyeTics < 10) return;
-		Printf("[roth_ui] the item held to the eyes: no popup came up (item %d has no close-up): the panel closes\n", U.eyeItem);
-	}
-	else if (U.screen.PopupUp() || U.popup.Active()) return;
-	if (U.screen.IsOpen()) U.screen.KeySelect();             // the original's close key
-	Printf("[roth_ui] the item held to the eyes: its examine is over, the inventory closed\n");
-	U.eyeStep = 0;
-}
-
 int InterfacePopupItem()
 {
 	if (!U.attached || !U.screen.PopupUp() || !U.popup.Active()) return 0;
 	return U.screen.PopupItem();
-}
-
-void InterfacePopupPlace(bool on, const PanelV3 &at, double scale)
-{
-	const bool was = U.popupPlaced;
-	U.popupPlaced = on;
-	U.popupAt = DVector3(at.x, at.y, at.z);
-	U.popupScale = scale > 0.0 ? scale : 1.0;
-	if (on) ApplyPopupPlacement();
-	else if (was) U.signature.clear();       // rebuilt where the original's screen puts it
 }
 
 bool InterfaceItemIcon(int item, const uint8_t **img, size_t *size)
@@ -2192,9 +1560,6 @@ bool InterfaceGamePalette6(uint8_t out[0x300])
 
 void InterfaceEndLevel()
 {
-	if (U.lowCue) { U.lowCue = false; SetLowHealthEdge(false, 0.0); }
-	U.mountHealthBb = Ui::MountPiece();
-	U.mountLineBb = Ui::MountPiece();
 	// The level's billboard array dies with it.
 	U.elements.clear();
 	U.signature.clear();
@@ -2290,8 +1655,6 @@ void InterfaceTick(FLevelLocals *level)
 	// redraw_inventory_cursor_cell (game_core.c:886), before the keys' frame
 	// (:894), at the original's 70 Hz frame tick.
 	if (U.screen.IsOpen() && !U.popup.Active()) U.painter.RedrawInventoryCursorCell((uint16_t)(level->maptime * 2));
-	TickEyeExamine();                                    // an item held to the eyes (row 37): before the screen's tail takes the request
-	TickDrink();                                         // a vial tipped at the mouth (Q26): the original's use on self, by its clicks
 	if (!U.popup.Active()) U.screen.Post();              // update_inventory_screen's tail
 	TickPopup(level);                                    // the popup's own loops
 	// tick_item_pickup_lock and the fly-in it times: gameplay_frame_step's
@@ -2301,27 +1664,11 @@ void InterfaceTick(FLevelLocals *level)
 		U.core->Items().TickPickupLock(2);
 		TickFly(player);
 	}
-	TickStow();
 	UpdateHover(player);
 	TickMenuPictures();
 	TickHud(level);
-	DeriveMountCanvases();
-	U.mounted = MountWanted();
 	Rebuild(player);
 	UpdatePictureBillboards();
-	TickMount();
-	TickLowHealthCue();
-}
-
-// THE BACKPACK, TAKING OUT (docs/VR_INTERACTION.md 3b): the inventory opened as the 'I' key opens it (roth_invpanel),
-// for the VR hand that reached over its shoulder (roth_vrpick.cpp BackpackGrip). False: not now (no game, a panel or a
-// line already owns the pointer, or it is open).
-bool InterfaceOpenInventory()
-{
-	if (!U.attached || U.screen.IsOpen() || U.screen.PopupUp() || InterfacePointerBusy()) return false;
-	U.screen.Open();
-	Printf("[roth_ui] inventory opened (a hand over the shoulder: the backpack)\n");
-	return true;
 }
 
 bool InterfaceUse(player_t *player)
@@ -2342,95 +1689,6 @@ const char *InterfacePointerOwner()
 
 bool InterfacePointerBusy() { return InterfacePointerOwner() != nullptr; }
 
-//==========================================================================
-//
-// The VR hands on the panels (roth_vrpick.cpp; roth_invhand.h). The hand is
-// the original's mouse: where it points is a pixel of the panel's picture,
-// and its clicks go through the same code as every other pointer's.
-//
-//==========================================================================
-
-namespace
-{
-const Element *HandPanelElement(int &which)
-{
-	which = HANDPANEL_NONE;
-	const char *owner = InterfacePointerOwner();
-	if (owner == nullptr) return nullptr;
-	int kind = -1;
-	if (!strcmp(owner, "inventory")) { kind = E_INVPANEL; which = HANDPANEL_INVENTORY; }
-	else if (!strcmp(owner, "popup") && U.popup.Active()) { kind = E_POPUP; which = HANDPANEL_POPUP; }
-	else if (!strcmp(owner, "menu") && U.menus != nullptr && U.menus->Current() != RealmsMenus::DEATH && U.boxOf[0] != RealmsMenus::NONE)
-	{ kind = E_MENUBOX; which = HANDPANEL_MENU; }
-	if (kind < 0) { which = HANDPANEL_NONE; return nullptr; }
-	for (const Element &e : U.elements) if (e.kind == kind && e.picture >= 0) return &e;
-	which = HANDPANEL_NONE;
-	return nullptr;
-}
-} // namespace
-
-int InterfaceHandPanel(const PanelV3 &eye, PanelPlane &out)
-{
-	if (!U.attached) return HANDPANEL_NONE;
-	int which = HANDPANEL_NONE;
-	const Element *e = HandPanelElement(which);
-	if (e == nullptr || !PlaneOf(*e, DVector3(eye.x, eye.y, eye.z), out)) return HANDPANEL_NONE;
-	return which;
-}
-
-uint16_t InterfaceHandPointer(int panel, int x, int y, bool onPicture)
-{
-	if (!U.attached) return 0;
-	if (panel == HANDPANEL_INVENTORY && U.screen.IsOpen() && !U.screen.PopupUp())
-		return U.mouse.Hover(U.painter, U.screen, x, y);
-	if (panel == HANDPANEL_POPUP && U.popup.Active())
-	{
-		// As PopupPointerAt: off the popup's picture the pointer is on none of its rectangles.
-		if (onPicture) U.popup.SetPointer(x, y, 0);
-		else U.popup.SetPointer(-0x4000, -0x4000, 0);
-	}
-	if (panel == HANDPANEL_MENU && U.menus != nullptr && U.menus->IsOpen())
-		U.menus->PointerAt(onPicture ? U.boxes[0].LoopHit(x, y) : 0);   // the box loop's hover (menu_hud_ui.c:1591-1607)
-	return 0;
-}
-
-int InterfaceHandClick(int panel, int x, int y, bool onPicture, int button)
-{
-	if (!U.attached) return -1;
-	if (panel == HANDPANEL_INVENTORY && U.screen.IsOpen() && !U.screen.PopupUp())
-	{
-		PanelClick(x, y, button);
-		return U.mouse.lastAction;
-	}
-	if (panel == HANDPANEL_POPUP && U.popup.Active())
-	{
-		// As Press does for the popup (input.c:1310-1347, taken by its next frame).
-		InterfaceHandPointer(panel, x, y, onPicture);
-		U.popup.Press(button);
-		return -1;
-	}
-	if (panel == HANDPANEL_MENU && U.menus != nullptr && U.menus->IsOpen())
-	{
-		// The box loop's click at the hand's pixel (menu_hud_ui.c:1626-1638); off the box, a click on nothing.
-		const int hit = onPicture ? U.boxes[0].LoopHit(x, y) : 0;
-		U.menus->PointerAt(hit);
-		U.menus->PointerClick(hit);
-		Printf("[roth_menu] a hand clicks the box at %d,%d, hit %d: %s\n", x, y, hit, U.menus->IsOpen() ? U.menus->Describe().c_str() : "closed");
-		return -1;
-	}
-	return -1;
-}
-
-void InterfaceHandsDrivePointer(bool on) { U.handsDrivePointer = on; }
-
-bool InterfaceHandDialogueClick(const PanelV3 &start, const PanelV3 &dir)
-{
-	if (!U.attached || !U.dialogue.PointerBelongsToDialogue()) return false;
-	Ray r;
-	r.start = DVector3(start.x, start.y, start.z);
-	r.dir = DVector3(dir.x, dir.y, dir.z);
-	return ClickDialogue(&r, HitElement(r));
-}
 
 bool InterfaceObjectAction(AActor *mo, int rothSector, int rothIndex, bool use)
 {
@@ -2460,24 +1718,11 @@ bool InterfaceObjectAction(AActor *mo, int rothSector, int rothIndex, bool use)
 	U.havePendingFly = true;
 	// The picture the object is drawn with, for the fly-in when its render id names no logic sprite (presentation).
 	U.pendingFlyTex = mo->picnum;
-	{
-		// An object wearing an item's model: its picture is the kept one (Img3dPickPicture), and the model's size
-		// and facing are where the flight starts.
-		int picSprite = mo->sprite;
-		DVector2 picScale;
-		double picZ = 0;
-		if (Img3dPickPicture(mo, picSprite, picScale, picZ))
-		{
-			U.pendingFlyMetres = Img3dWornMetres(mo);
-			U.pendingFlyYaw = mo->Angles.Yaw.Degrees();
-		}
-		if (!U.pendingFlyTex.isValid() && picSprite >= 0 && picSprite < (int)sprites.Size() && sprites[picSprite].numframes > 0)
-			U.pendingFlyTex = SpriteFrames[sprites[picSprite].spriteframes + (picSprite == mo->sprite && mo->frame < sprites[picSprite].numframes ? mo->frame : 0)].Texture[0];
-	}
+	if (!U.pendingFlyTex.isValid() && mo->sprite >= 0 && mo->sprite < (int)sprites.Size() && sprites[mo->sprite].numframes > 0)
+		U.pendingFlyTex = SpriteFrames[sprites[mo->sprite].spriteframes + (mo->frame < sprites[mo->sprite].numframes ? mo->frame : 0)].Texture[0];
 	const int32_t r = U.core->Items().GiveItemByRenderId(*U.db, renderId, &ctx, U.core->InvSink());   // :1077
 	U.havePendingFly = false;
 	U.pendingFlyTex = FNullTextureID();
-	U.pendingFlyMetres = 0;
 	if (r == 0) return false;                                // not an item: nothing happens (:1078)
 	Printf("[roth_ui] picked up item %d (%s)\n", (int)r, U.dialogue.LineText(U.db->Item(r) ? U.db->Item(r)->name : 0, 0x61).c_str());
 	mo->Destroy();                                           // destroy_dynamic_entity, :1085
@@ -2515,76 +1760,7 @@ bool InterfaceObjectTakeable(int rothSector, int rothIndex)
 	return false;
 }
 
-void InterfacePickupHand(int role) { U.pendingFlyHand = role; }
-// A DISTANCE GRAB CATCH (owner, 2026-11-24: "everything rocket[s] ... AND a sprite moves gently to my hand"): Distance
-// Grab has flown the item to the palm already, so the original's fly-in, which would fly it a second time, lands on
-// its next tick instead: the pickup itself, its sound and its landing in the hand are the original's, as before.
-
-void InterfaceFlyItemToHand(int role, int item, const DVector3 &from, double metres, double yaw)
-{
-	if (!U.attached || U.db == nullptr) return;
-	const DbItem *rec = U.db->Item(item);
-	if (rec == nullptr) return;
-	U.pendingFlyHand = role;
-	U.pendingFlyMetres = metres;
-	U.pendingFlyYaw = yaw;
-	StartFly(from, (uint16_t)rec->renderId);
-	U.pendingFlyHand = -1;
-	U.pendingFlyMetres = 0;
-}
 int InterfaceFlyCount() { return U.fly.count; }
-bool InterfaceFlyingTo(int role) { return U.fly.active && U.fly.hand == role; }
-void InterfaceRetargetFly(int role) { if (U.fly.active) U.fly.hand = role; }
-
-void InterfaceStowPicture(int item, const DVector3 &from, const DVector3 &to)
-{
-	if (U.level == nullptr) return;
-	if (Img3dHas(item))
-	{
-		// 3b: the item's model from the hand over the shoulder (roth_img3d.h THE FLIGHTS)
-		if (U.stow.active)
-			for (unsigned i = 0; i < U.level->Billboards.Size(); i++)
-				if (U.level->Billboards[i].id == U.stow.bb) { U.level->Billboards.Delete(i); break; }
-		U.stow = Stow();
-		U.stow.active = true;
-		U.stow.from = from;
-		U.stow.to = to;
-		U.stow.total = std::max(1, (int)(kStowSeconds * TICRATE + 0.5));
-		U.stow.item = item;
-		U.stow.model = true;
-		U.stow.metres = Img3dHandMetres(item, HeldCardMetres(item));
-		Img3dFlyShow(U.level, 1, item, from, 0.0, U.stow.metres);
-		return;
-	}
-	FTextureID tex = ItemPicture(item);
-	if (!tex.isValid())
-	{
-		int w = 0, h = 0;
-		const int icon = HeldIconTexture(item, w, h);
-		if (icon >= 0) tex = FSetTextureID(icon);
-	}
-	if (!tex.isValid()) return;
-	if (U.stow.active)
-		for (unsigned i = 0; i < U.level->Billboards.Size(); i++)
-			if (U.level->Billboards[i].id == U.stow.bb) { U.level->Billboards.Delete(i); break; }
-	FBillboard bb;
-	bb.id = U.level->NextBillboardID++;
-	bb.pos = from;
-	bb.width = bb.height = 12.0;
-	bb.facing = BBF_CAMERA;
-	bb.payload = BB_TEXTURE;
-	bb.data = tex.GetIndex();
-	bb.color = PalEntry(255, 255, 255, 255);
-	bb.flags = BBFL_PERSISTENT | BBFL_NOSAVE | BBFL_NOHIT;
-	bb.spawntic = U.level->maptime;
-	U.level->Billboards.Push(bb);
-	U.stow = Stow();
-	U.stow.active = true;
-	U.stow.from = from;
-	U.stow.to = to;
-	U.stow.total = std::max(1, (int)(kStowSeconds * TICRATE + 0.5));
-	U.stow.bb = bb.id;
-}
 
 //==========================================================================
 //
@@ -2817,40 +1993,3 @@ CCMD(roth_ui_invclick)
 
 //===========================================================================
 //
-// roth_mounttest -- THE FLAT TEST of the off-hand mount. Test-only: inert
-// until typed. With roth_handtest's hands up, roth_handtest's off hand stands
-// in for the controller: the subtitle line and the health panel go onto the
-// mount over its wrist and the low-health edge shows below half, as in VR,
-// so rothdiff_shot can photograph them in flat.
-//   roth_mounttest on | off
-//
-//===========================================================================
-
-//   roth_mounttest look <cm>   bring the test OFF hand up as one raises a wrist to read it: the
-//                              mount's middle straight ahead of the eye, <cm> from it (35 is a
-//                              wrist held to be read; a smaller distance magnifies it for a
-//                              320 x 200 capture, which has about 3.5 pixels a degree to the
-//                              headset's 20 or so)
-//   roth_mounttest look off    the test hand back where roth_handtest puts it
-CCMD(roth_mounttest)
-{
-	if (argv.argc() < 2) { Printf("roth_mounttest on | off | look <cm> | look off\n"); return; }
-	if (!stricmp(argv[1], "look"))
-	{
-		const int side = VRHandPose_SideForRole(VR_OFFHAND);
-		if (argv.argc() < 3 || !stricmp(argv[2], "off"))
-		{
-			roth::U.mountLook = 0.0;
-			VRHandTest_SetOffset(side, 0, 0, 0);
-			Printf("roth_mounttest look: off\n");
-			return;
-		}
-		// TickMount moves the test off hand, a little each tic, until the mount's middle (not the
-		// grip, not the wrist) is straight ahead of the eye at that distance.
-		roth::U.mountLook = atof(argv[2]) * 0.01;
-		Printf("roth_mounttest look: the mount's middle %.0f cm straight ahead of the eye (the test off hand follows)\n", roth::U.mountLook * 100.0);
-		return;
-	}
-	roth::U.mountTest = !stricmp(argv[1], "on");
-	Printf("roth_mounttest: %s%s\n", roth::U.mountTest ? "on" : "off", roth::U.mountTest ? " (needs roth_handtest)" : "");
-}
