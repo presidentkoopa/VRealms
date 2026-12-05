@@ -8426,10 +8426,11 @@ int32_t PickRunLeftclickObjectTrigger(const Pick &p)
 	bool destroyed = false;
 	if (rec->fireFlags & 2)                                                       // RC:2939-2945
 	{
-		// Destroy-on-use: the object leaves first, and the source becomes the original's sentinel
-		// (nothing a later key-0 command can name).
+		// Destroy-on-use: the object leaves the world first. destroy_dynamic_entity copies its record
+		// to the scratch at 0x8a248 and the command source becomes that copy, so a key of 0 later in
+		// the chain still names the object's record -- the Colt's give(clicked) gives the Colt. This
+		// port keeps the record itself in the map's object list, so the source stays on it.
 		if (p.actor != nullptr) p.actor->Destroy();
-		g.activeObjectSector = g.activeObjectIndex = -1;
 		destroyed = true;
 	}
 	g.activeFace = -1;                                                            // RC:2946, g_active_object(s) = 0
@@ -9280,82 +9281,122 @@ CCMD(roth_fire)
 	gPendingDialogue.push_back(100000 + idx);
 }
 
-// roth_aim <record> [n] [distance] -- a TEST POSE, the way the oracle pins one: stand the player before the
-// target of a click record and look at it, so a following "roth_click use|examine" clicks it at the
-// crosshair. Not a rule of the game. The target: an object record's n-th object carrying its key (from 0),
-// a face record's n-th face, a floor record's sector. The player is set `distance` units (planar, default
-// 120) back toward where he stands now, on the floor there, eyes at his view height.
+// roth_aim <record> [n] [distance]  |  roth_aim obj <sector> <index> [distance] -- a TEST POSE, the way the
+// oracle pins one: stand the player where the view's centre ray meets the target first, and look at it, so a
+// following "roth_click use|examine" clicks it at the crosshair. Not a rule of the game. The target: an object
+// record's n-th object carrying its key (from 0), a face record's n-th face, a floor record's sector, or an
+// object by its place. The stand is searched round the target (12 bearings, starting from the player's side,
+// at `distance` (default 120) and 80, 160, 200 units planar) for the first spot whose centre ray picks it.
 CCMD(roth_aim)
 {
-	if (argv.argc() < 2) { Printf("roth_aim <record> [n] [distance]\n"); return; }
+	if (argv.argc() < 2) { Printf("roth_aim <record> [n] [distance] | roth_aim obj <sector> <index> [distance]\n"); return; }
 	if (!g.active || g.level == nullptr) { Printf("roth_aim: no Realms level\n"); return; }
-	const int idx = atoi(argv[1]);
-	const int which = argv.argc() > 2 ? atoi(argv[2]) : 0;
-	const double back = argv.argc() > 3 ? atof(argv[3]) : 120.0;
-	const Command *c = Rec((uint16_t)idx);
 	AActor *pmo = (consoleplayer >= 0 && consoleplayer < MAXPLAYERS) ? players[consoleplayer].mo : nullptr;
-	if (c == nullptr || pmo == nullptr || pmo->player == nullptr) { Printf("roth_aim: no record %d or no player\n", idx); return; }
+	if (pmo == nullptr || pmo->player == nullptr) { Printf("roth_aim: no player\n"); return; }
 	DVector3 target;
 	bool have = false;
-	const uint8_t base = c->opcode & 0x7f;
-	if (base == 0x08 || base == 0x02 || base == 0x30)
+	AActor *wantActor = nullptr;
+	int wantSide = -1;
+	sector_t *wantSector = nullptr;
+	double back = 120.0;
+	auto objectTarget = [&](int si, int oi) {
+		AActor *mo = FindObjectActor(si, oi);
+		if (mo == nullptr) return false;
+		DVector3 lo, hi;
+		ObjectPickBox(mo, lo, hi);
+		target = (lo + hi) * 0.5;
+		wantActor = mo;
+		return true;
+	};
+	if (stricmp(argv[1], "obj") == 0)
 	{
-		int n = 0;
-		for (int si = 0; si < (int)g.map.objects.size() && !have; si++)
-			for (int oi = 0; oi < (int)g.map.objects[si].size() && !have; oi++)
-				if (g.map.objects[si][oi].commandID == c->key && n++ == which)
+		if (argv.argc() < 4) { Printf("roth_aim obj <sector> <index> [distance]\n"); return; }
+		if (argv.argc() > 4) back = atof(argv[4]);
+		have = objectTarget(atoi(argv[2]), atoi(argv[3]));
+	}
+	else
+	{
+		const int idx = atoi(argv[1]);
+		const int which = argv.argc() > 2 ? atoi(argv[2]) : 0;
+		if (argv.argc() > 3) back = atof(argv[3]);
+		const Command *c = Rec((uint16_t)idx);
+		if (c == nullptr) { Printf("roth_aim: no record %d\n", idx); return; }
+		const uint8_t base = c->opcode & 0x7f;
+		if (base == 0x08 || base == 0x02 || base == 0x30)
+		{
+			int n = 0;
+			for (int si = 0; si < (int)g.map.objects.size() && !have; si++)
+				for (int oi = 0; oi < (int)g.map.objects[si].size() && !have; oi++)
+					if (g.map.objects[si][oi].commandID == c->key && n++ == which) have = objectTarget(si, oi);
+		}
+		else if (!c->faces.empty() && which < (int)c->faces.size())
+		{
+			auto fs = g.faceToSide.find(c->faces[which]);
+			if (fs != g.faceToSide.end() && fs->second >= 0 && fs->second < (int)g.level->sides.Size())
+			{
+				const side_t &sd = g.level->sides[fs->second];
+				const line_t *ln = sd.linedef;
+				const sector_t *sec = sd.sector;
+				if (ln != nullptr && sec != nullptr)
 				{
-					AActor *mo = FindObjectActor(si, oi);
-					if (mo == nullptr) continue;
-					DVector3 lo, hi;
-					ObjectPickBox(mo, lo, hi);
-					target = (lo + hi) * 0.5;
+					const DVector2 mid = (ln->v1->fPos() + ln->v2->fPos()) * 0.5;
+					const double fz = sec->floorplane.ZatPoint(mid), cz = sec->ceilingplane.ZatPoint(mid);
+					DVector2 nrm(ln->delta.Y, -ln->delta.X);
+					nrm.MakeUnit();
+					if (ln->sidedef[1] == &sd) nrm = -nrm;
+					target = DVector3(mid - nrm * 0.5, (fz + cz) * 0.5);
+					wantSide = fs->second;
 					have = true;
 				}
-	}
-	else if (!c->faces.empty() && which < (int)c->faces.size())
-	{
-		auto fs = g.faceToSide.find(c->faces[which]);
-		if (fs != g.faceToSide.end() && fs->second >= 0 && fs->second < (int)g.level->sides.Size())
-		{
-			const side_t &sd = g.level->sides[fs->second];
-			const line_t *ln = sd.linedef;
-			const sector_t *sec = sd.sector;
-			if (ln != nullptr && sec != nullptr)
-			{
-				const DVector2 mid = (ln->v1->fPos() + ln->v2->fPos()) * 0.5;
-				const double fz = sec->floorplane.ZatPoint(mid), cz = sec->ceilingplane.ZatPoint(mid);
-				// a little off the face, on its own side, at mid height
-				DVector2 nrm(ln->delta.Y, -ln->delta.X);
-				nrm.MakeUnit();
-				if (ln->sidedef[1] == &sd) nrm = -nrm;
-				target = DVector3(mid + nrm * 1.0, (fz + cz) * 0.5);
-				have = true;
 			}
 		}
+		else if (c->sector >= 0 && c->sector < (int)g.level->sectors.Size())
+		{
+			wantSector = &g.level->sectors[c->sector];
+			const DVector2 ctr = wantSector->centerspot;
+			target = DVector3(ctr, wantSector->floorplane.ZatPoint(ctr) + 1.0);
+			have = true;
+		}
+		if (!have) { Printf("roth_aim: record %d (base 0x%02x): no target %d\n", idx, (unsigned)base, which); return; }
 	}
-	else if (c->sector >= 0 && c->sector < (int)g.level->sectors.Size())
-	{
-		sector_t *sec = &g.level->sectors[c->sector];
-		const DVector2 ctr = sec->centerspot;
-		target = DVector3(ctr, sec->floorplane.ZatPoint(ctr));
-		have = true;
-	}
-	if (!have) { Printf("roth_aim: record %d (base 0x%02x): no target %d\n", idx, (unsigned)base, which); return; }
+	if (!have) { Printf("roth_aim: no target\n"); return; }
+
 	DVector2 away = pmo->Pos().XY() - target.XY();
 	if (away.Length() < 1.0) away = DVector2(1, 0);
 	away.MakeUnit();
-	const DVector2 stand = target.XY() + away * back;
-	sector_t *ss = g.level->PointInSector(stand);
-	const double fz = ss != nullptr ? ss->floorplane.ZatPoint(stand) : pmo->Z();
-	pmo->SetOrigin(DVector3(stand, fz), false);
-	pmo->Vel.Zero();
-	const double eye = fz + pmo->player->viewheight;
-	const DVector3 d = target - DVector3(stand, eye);
-	pmo->Angles.Yaw = DAngle::fromDeg(atan2(d.Y, d.X) * 180.0 / M_PI);
-	pmo->Angles.Pitch = DAngle::fromDeg(-atan2(d.Z, d.XY().Length()) * 180.0 / M_PI);
-	Printf("roth_aim: record %d target %d at (%.0f %.0f %.0f), stand (%.0f %.0f %.0f), yaw %.1f pitch %.1f\n", idx, which,
-		target.X, target.Y, target.Z, stand.X, stand.Y, fz, pmo->Angles.Yaw.Degrees(), pmo->Angles.Pitch.Degrees());
+	const double away0 = atan2(away.Y, away.X);
+	const double dists[4] = { back, 80.0, 160.0, 200.0 };
+	for (double dist : dists)
+	{
+		for (int k = 0; k < 12; k++)
+		{
+			const double a = away0 + ((k & 1) ? -1 : 1) * ((k + 1) / 2) * (M_PI / 6.0);
+			const DVector2 stand = target.XY() + DVector2(cos(a), sin(a)) * dist;
+			sector_t *ss = g.level->PointInSector(stand);
+			if (ss == nullptr) continue;
+			const double fz = ss->floorplane.ZatPoint(stand), cz = ss->ceilingplane.ZatPoint(stand);
+			if (cz - fz < pmo->Height) continue;
+			const DVector3 eye(stand, fz + pmo->player->viewheight);
+			const DVector3 d = target - eye;
+			const DVector3 dir = d.Unit();
+			Pick pk;
+			if (!PickFrom(pmo, eye, dir, d.Length() + 64.0, pk)) continue;
+			bool hit = false;
+			if (wantActor != nullptr) hit = pk.kind == Pick::Prop && pk.actor == wantActor;
+			else if (wantSide >= 0) hit = (pk.kind == Pick::WallFace || pk.kind == Pick::DoorLeaf) && (SideIndex(pk.line, pk.side) == wantSide
+				|| (pk.kind == Pick::DoorLeaf && PickRecordType(pk) == 3));
+			else if (wantSector != nullptr) hit = pk.kind == Pick::Flat && pk.sector == wantSector;
+			if (!hit) continue;
+			pmo->SetOrigin(DVector3(stand, fz), false);
+			pmo->Vel.Zero();
+			pmo->Angles.Yaw = DAngle::fromDeg(atan2(d.Y, d.X) * 180.0 / M_PI);
+			pmo->Angles.Pitch = DAngle::fromDeg(-atan2(d.Z, d.XY().Length()) * 180.0 / M_PI);
+			Printf("roth_aim: target at (%.0f %.0f %.0f), stand (%.0f %.0f %.0f), yaw %.1f pitch %.1f: the centre ray picks %s\n",
+				target.X, target.Y, target.Z, stand.X, stand.Y, fz, pmo->Angles.Yaw.Degrees(), pmo->Angles.Pitch.Degrees(), PickKindName(pk));
+			return;
+		}
+	}
+	Printf("roth_aim: target at (%.0f %.0f %.0f): no stand found whose centre ray picks it first\n", target.X, target.Y, target.Z);
 }
 
 CCMD(roth_inventory)
