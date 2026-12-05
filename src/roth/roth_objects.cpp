@@ -1434,15 +1434,22 @@ double ObjectActorYaw(const AActor *mo, uint8_t rotation)
 	return deg;
 }
 
+// What the loader gave each object's actor at this load (SpawnPreparedObjects), by object key: for a restored actor
+// whose picture did not come back (serializer_doom.cpp FDoomSerializer::Sprite), and its yaw offset, which lives in a
+// table keyed by the actor's address and so never survives a restore.
+struct LoadLook { int sprite = -1; double yawOffset = 0; };
+static std::map<uint32_t, LoadLook> gLoadLook;
+
 void RebindObjectActors(FLevelLocals *Level)
 {
 	gObjectActors.clear();
 	gActorObjects.clear();
+	gActorYawOffset.clear();
 	if (Level == nullptr) return;
 	if (PropClass() == nullptr) return;
 	auto it = Level->GetThinkerIterator<AActor>();
 	AActor *mo;
-	int found = 0;
+	int found = 0, repictured = 0;
 	while ((mo = it.Next()) != nullptr)
 	{
 		if (!IsPropActor(mo) || mo->special2 == 0) continue;   // LoaderProp or RealmsTakeable
@@ -1450,8 +1457,19 @@ void RebindObjectActors(FLevelLocals *Level)
 		gObjectActors[key] = mo;
 		gActorObjects[mo] = key;
 		found++;
+		auto look = gLoadLook.find(key);
+		if (look == gLoadLook.end()) continue;
+		if (look->second.yawOffset != 0) gActorYawOffset[mo] = look->second.yawOffset;
+		// Its picture did not come back (the saved name is shown by no sprite of this session): the load's picture.
+		const bool pictured = mo->sprite >= 0 && (unsigned)mo->sprite < sprites.Size() && memcmp(sprites[mo->sprite].name, "ROTH", 4) == 0;
+		if (!pictured && look->second.sprite >= 0)
+		{
+			mo->sprite = look->second.sprite;
+			mo->frame = 0;
+			repictured++;
+		}
 	}
-	if (found > 0) Printf("Realms: %d props found again after a restore\n", found);
+	if (found > 0) Printf("Realms: %d props found again after a restore; %d given their load-time picture (their saved one did not come back)\n", found, repictured);
 }
 
 void SpawnPreparedObjects(FLevelLocals *Level)
@@ -1459,6 +1477,7 @@ void SpawnPreparedObjects(FLevelLocals *Level)
 	gObjectActors.clear();
 	gActorObjects.clear();
 	gActorYawOffset.clear();
+	gLoadLook.clear();
 	if (gPending.empty() || Level == nullptr) return;
 
 	PClassActor *cls = PropClass();
@@ -1492,6 +1511,9 @@ void SpawnPreparedObjects(FLevelLocals *Level)
 		// And on the actor itself, so it survives a hub snapshot or a save
 		// (RebindObjectActors). +1 so that 0 stays "not a Realms prop".
 		mo->special2 = (int)ObjectKey(p.rothSector, p.rothIndex) + 1;
+		LoadLook &look = gLoadLook[ObjectKey(p.rothSector, p.rothIndex)];
+		look.sprite = p.spriteNum;
+		look.yawOffset = p.yawOffset;
 		}
 
 		// After the spawn, not before: the spawn state sets the sprite, and

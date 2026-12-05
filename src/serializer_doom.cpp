@@ -32,6 +32,7 @@
 #include "p_conversation.h"
 #include "p_terrain.h"
 #include "decallib.h"
+#include "texturemanager.h"	// REMAROTH: a run-time sprite is saved by its texture's name
 
 #include "serializer_internal.h"
 
@@ -155,12 +156,44 @@ FSerializer &SerializeTerrain(FSerializer &arc, const char *key, int &terrain, i
 //
 //==========================================================================
 
+// REMAROTH 2026-12-04 -- A REALMS PROP'S PICTURE SURVIVES A SAVE AND A HUB SNAPSHOT.
+// Every sprite the Realms loader makes at run time is named "ROTH" (roth_objects.cpp MakeRuntimeSprite: "nothing looks
+// these up by name"). This function does: it wrote the four letters and, reading, looked for them among the standard
+// sprites only, found nothing and left the class default. So every prop restored from a snapshot -- coming back into a
+// map, loading a game -- lost its picture: not drawn, and picked by a default 20-unit box. Seen on the owner's PC
+// (bridge fb115): MAUSO1EA's lock lever on the wall at the first visit, gone at the second (fb_lever3_visit1/2.png).
+// A run-time sprite is now written as "ROTH:" + the name of its first frame's texture, and read back as the NEWEST
+// run-time sprite showing that texture. A name nothing shows now leaves the default, and roth_objects.cpp
+// RebindObjectActors gives such a prop its load-time picture.
+static bool IsRealmsRuntimeSprite(int n)
+{
+	return n >= 0 && (unsigned)n < sprites.Size() && memcmp(sprites[n].name, "ROTH", 4) == 0;
+}
+
+static const char *RealmsRuntimeSpriteTexture(int n)
+{
+	const spritedef_t &sd = sprites[n];
+	if (sd.numframes == 0 || sd.spriteframes >= SpriteFrames.Size()) return nullptr;
+	const FTextureID id = SpriteFrames[sd.spriteframes].Texture[0];
+	if (!id.isValid()) return nullptr;
+	FGameTexture *tex = TexMan.GetGameTexture(id);
+	return tex != nullptr && tex->GetName().IsNotEmpty() ? tex->GetName().GetChars() : nullptr;
+}
+
 FSerializer &FDoomSerializer::Sprite(const char *key, int32_t &spritenum, int32_t *def)
 {
 	if (isWriting())
 	{
 		if (canSkip() && def != nullptr && *def == spritenum) return *this;
 		WriteKey(key);
+		const char *shown = IsRealmsRuntimeSprite(spritenum) ? RealmsRuntimeSpriteTexture(spritenum) : nullptr;
+		if (shown != nullptr)
+		{
+			FString tagged;
+			tagged.Format("ROTH:%s", shown);
+			w->String(tagged.GetChars(), (unsigned)tagged.Len());
+			return *this;
+		}
 		w->String(sprites[spritenum].name, 4);
 	}
 	else
@@ -168,7 +201,17 @@ FSerializer &FDoomSerializer::Sprite(const char *key, int32_t &spritenum, int32_
 		auto val = r->FindKey(key);
 		if (val != nullptr)
 		{
-			if (val->IsString())
+			if (val->IsString() && strncmp(val->GetString(), "ROTH:", 5) == 0)
+			{
+				const char *want = val->GetString() + 5;
+				for (int n = (int)sprites.Size(); n-- > 0; )
+				{
+					if (!IsRealmsRuntimeSprite(n)) continue;
+					const char *shown = RealmsRuntimeSpriteTexture(n);
+					if (shown != nullptr && strcmp(shown, want) == 0) { spritenum = n; break; }
+				}
+			}
+			else if (val->IsString())
 			{
 				uint32_t name = *reinterpret_cast<const uint32_t*>(UnicodeToString(val->GetString()));
 				for (auto hint = NumStdSprites; hint-- != 0; )

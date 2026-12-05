@@ -118,9 +118,9 @@ def chapter1(v):
 def study_ch2(v):
     for s, i, what in ((214, 0, "Statuette #58"), (216, 1, "Statuette #540"), (212, 0, "Statuette #23"), (318, 0, "Statuette #74")):
         v.use_object(s, i, f"ch2 Study: {what}")
-    # the masks hang on the wall: pointed at from the floor in front. Each one taken leaves the list, so index 0 three times.
-    for what in ("Mask #351", "Mask #301", "Mask #171"):
-        v.point_object(401, 0, f"ch2 Study: {what}", at=(0, -540, 256))
+    # the masks hang on the wall: pointed at from the floor in front (an object keeps its index when another is taken)
+    for i, what in ((0, "Mask #351"), (1, "Mask #301"), (2, "Mask #171")):
+        v.point_object(401, i, f"ch2 Study: {what}", at=(0, -540, 256))
     for s, i, what in ((362, 3, "Sword #332"), (317, 0, "Shield #320")):
         v.use_object(s, i, f"ch2 Study: {what}")
     v.inventory()
