@@ -5309,10 +5309,38 @@ void StageChainSoundAt(uint16_t soundPlusOne, int x, int y)
 
 // Walk a chain: the flow pre-pass first, exactly as the original does, then the
 // action pass. A gated chain does nothing this time round.
+// Print each chain the original's run_command_chain would run, in the oracle probe's form (Fire, below;
+// tools/clickproof compares it). Not archived.
+CVAR(Bool, roth_chain_trace, false, 0)
+// Set by the one caller that is the original's run_command_chain (PickRunLeftclickObjectTrigger: the left-click
+// record's base 8, raw_commands.c:2962-2963 -- run_command_chain's only call site, and so the only chains the
+// probe's execute_command_chain hook sees); Fire prints its trace and clears it.
+bool gTraceNextFire = false;
+
 bool Fire(uint16_t chain)
 {
 	if (chain == 0) return false;
 	if (WalkChainFlow(g.map, chain) != 0) return false;
+	// THE CHAIN TRACE, for a chain the original runs through run_command_chain, at the point its execute_command_chain
+	// is entered (raw_commands.c:3927-3941: after the flow pre-pass lets it through), in the form the probe prints: the
+	// records from the chain's start along their +4 links, index:opcode, up to the first delay (0x12) -- the trace
+	// VR_DESIGN.md §18 step 0 compares.
+	const bool trace = gTraceNextFire;
+	gTraceNextFire = false;
+	if (trace)
+	{
+		FString line = "CHAIN";
+		uint16_t ax = chain;
+		for (int n = 0; ax != 0 && n < 64; n++)
+		{
+			const Command *r = Rec(ax);
+			if (r == nullptr) break;
+			line.AppendFormat(" %u:%02x", (unsigned)ax, (unsigned)(r->opcode & 0x7f));
+			if (r->opcode == 0x12) break;
+			ax = r->linkIndex;
+		}
+		Printf("%s\n", line.GetChars());
+	}
 
 	Handlers h;
 	Handlers *hp = &h;
@@ -8607,6 +8635,7 @@ int32_t PickRunLeftclickObjectTrigger(const Pick &p)
 		// run_command_chain (RC:3927-3945): the pending sound from +0x0a, the flow pre-pass, the
 		// chain from the record (Fire walks the flow first), no one-shot marking.
 		StageChainSound(rec->aux);
+		gTraceNextFire = roth_chain_trace;   // the chain the probe's execute_command_chain hook sees
 		Fire(rec->chainStart);
 	}
 	if (roth_trigger_debug)
