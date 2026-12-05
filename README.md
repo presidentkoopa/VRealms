@@ -36,3 +36,27 @@ Against `VR_DESIGN.md` §18:
   The plan: a verb carries an eye-to-touch-point ray, and `roth_click`'s pick takes that ray for its frame. The
   flat proof is the click route with `roth_verb` in place of `roth_click` (view along the ray). Off-centre rays
   are not done: objects face the view, so the original would need the cursor moved off centre.
+
+## Handoff (2026-12-05, 09:30)
+
+For the next session, in order:
+
+1. **Sync check first.** GitHub, the PC (`E:\DOOMWork\REMAROTH`) and the cloud copy were all on the same commit at
+   close; the PC had no tracked edits (untracked leftovers there, not ours: `xdbg/xg/xh` cfgs, `tools/img3d`).
+   Re-check with `tools/claude_bridge/requests_examples/status.req` before building anything.
+2. **The owner's door test is not in yet.** `launch/REMAROTH_1205_DOORS.bat` went on his desktop at 07:04. At
+   09:30 there was no `log-doors_test.txt` in `build-dxr\RelWithDebInfo`, so either he has not run it or it did not
+   write its log. If he reports a door fault, trace it at the cause in `roth_doors` / `SyncDoorLeaves` before
+   anything else.
+3. **Next design item: `roth_verbs`** (§15.1, C3-C5; plan under "State" above). Then `roth_physworld`, `roth_hands`
+   on the 90 Hz clock, Hinge and Lock (§7), then slice A's proof. Write each proof's pass mark before the run
+   (CLAUDE.md rule 6).
+4. **Open faults, written down, not being worked:** the #78 pick (the port picks a door the original cannot from
+   sector 257/258); roth_aim's stand landing outside the trigger face's sector; the double-door oracle compare; the
+   tic and frame-rate gap between the headless oracle and the port (test rig only, up to 3 angle units).
+5. **Parallel work** (asked 07:15): the lanes that can run side by side are `roth_physworld`, the `roth_vri` types,
+   `roth_verbs` and the pick faults, each in its own git worktree with its own build directory.
+   `roth_runtime.cpp` edits, the build queue and the oracle proofs stay serial. The oracle scripts need Linux (or
+   WSL) with 32-bit gcc: `tools/clickproof/setup_oracle.sh`.
+
+Bridge request numbers used up to `op163`; any unused number works.
