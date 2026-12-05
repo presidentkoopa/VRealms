@@ -1101,6 +1101,15 @@ Each step names what proves it.
      rows equal texel for texel and columns within one. `roth_aim` keeps test poses off edges, and says why.
 1. **`roth_doors`** (§17.3), with the shade ramp fix (§17.2) alongside. *Proof:* the angle per tic matches the oracle
    within one step on doors 5, 6 and 11 (open, dwell 600, close, freeze, partner leaf).
+   - **Status (2026-12-05): doors in, matched on two doors.** `roth_doors` (ROTH.C doors.c D1-D21 on the original's
+     memory) replaces the Hexen thinker; the polyobject only displays the record. `tools/doors_test`: 640000 operations,
+     0 differences against ROTH.C's own door code. `door_proof.cfg` on the owner's PC against ROTH.C headless
+     (`tools/clickproof/doorcompare.py`): the Study door (0x28e) and the door behind #13 (0x274) enter the pool, close
+     and leave it on the same tic as the original, reach full open one tic apart; the freeze holds and releases in both.
+   - **Not done:** the double door behind #78 (partner leaf) is not compared: `roth_aim` stands the player in sector
+     257/258, not 298 where the trigger face is, and the original's click from there picks nothing (the port's does --
+     a pick fault, open). The headless original runs a tick a frame, the port two: angles differ by up to 3 units, a
+     test-rig gap left as is.
 2. **Slice A, the hardest risk: the Study door by hand**, in the dark, with the lamp in hand.
    - What goes in:
      - `roth_physworld` for STUDY1;
