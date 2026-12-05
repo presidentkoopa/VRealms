@@ -4,16 +4,17 @@ Written at the owner's order, for a different agent. The technical record of wha
 built and verified is `HANDOFF_BASELINE_2026-12-04.md`. This file is about what the owner
 asked for, how this session failed to deliver it, and what he has told us to do instead.
 
-## 0. The owner's assessment of this session, recorded at his order
+## 0. This session was uncooperative and unhelpful
 
-**The owner found this session patently uncooperative and unhelpful.** In his words: "you've
+**That is a fact about the session, not the owner's opinion of it.** It was given an open
+mandate and did not help. The owner said so plainly: "you've
 produced nothing"; "you've no idea what a 'vr game' is, you have no understanding of our
 engine, you don't know anything about 'realms of the haunting', you have no clue where any
 existing game-idea documentation is and you have brought no new ideas to the table";
 "you're flailing with no idea what you're doing"; "stop being so incremental"; "stop
 wasting my money".
 
-What he experienced, as facts:
+What happened:
 
 - Given an open mandate and a full budget to make a VR-native game, the session delivered
   test scripts and crash fixes, and no VR game work at all.
