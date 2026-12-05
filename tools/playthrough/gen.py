@@ -219,7 +219,11 @@ def aelf(v):
     v.wait(80)
     v.at("roth_ui_dump", 3)
     v.shot("aelf_trap")
-    v.clicks(8, "ch2 AELF: the trap's dialogue clicked through")
+    v.note("ch2 AELF: Florentine's choices (flag 62 from the throne): the first row each time, until no dialogue is up")
+    for _ in range(5):
+        v.at("roth_ui_choice 0", 30)
+        v.at("roth_ui_dump", 3)
+    v.clicks(3, "ch2 AELF: any line left clicked through")
     v.at("roth_ui_dump", 3)
     v.note("ch2 AELF: the Shrive selected")
     v.select(14)
