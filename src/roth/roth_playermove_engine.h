@@ -15,6 +15,7 @@
 
 #include <stdint.h>
 #include <vector>
+#include "vectors.h"   // DVector3, DAngle (PlayerMoveOriginalPose)
 
 struct FLevelLocals;
 class player_t;
@@ -42,6 +43,11 @@ bool PlayerMoveOwnsTurnKeys();
 void PlayerMoveTakeCmd(player_t *player);
 // Once a tic (TickLevelLogic): two 70 Hz ticks, one frame of the original, the pawn written.
 void PlayerMoveTick(FLevelLocals *level);
+
+// Where the original would hold a pawn put at `pos` facing `yaw`: its x, y, z, 512-step angle and the
+// sector record's offset its own search finds (0: none). Read only; for test poses the oracle must
+// copy (roth_aim, tools/clickproof).
+bool PlayerMoveOriginalPose(int engineSector, const DVector3 &pos, DAngle yaw, int &x, int &y, int &z, int &angle, int &sectorOffset);
 // VR_ApplyRenderMove: a roomscale step (through the original's collision) or a teleport.
 // Returns false when the port does not own the player (the engine's own path runs).
 bool PlayerMoveRenderMove(player_t *player, bool teleport, double dx, double dy);

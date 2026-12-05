@@ -43,6 +43,7 @@
 #include "roth_interface.h"   // the dialogue window, the inventory screen, pickups
 #include "roth_movie.h"       // the GDV player: movies the flow asks for
 #include "roth_lightramp.h"   // the 0x1d ramp and the light byte add
+#include "roth_playermove_engine.h"   // PlayerMoveOriginalPose (roth_aim)
 #include "roth_actors_engine.h"   // objects, creatures, bullets, player damage (roth_actors.h)
 #include "roth_cursor.h"          // classify_cursor_target_object, engine-free (tools/click_test)
 #include "p_maputl.h"             // FBlockLinesIterator, P_PointOnLineSide
@@ -9396,10 +9397,37 @@ CCMD(roth_aim)
 			pmo->Angles.Pitch = DAngle::fromDeg(-atan2(d.Z, d.XY().Length()) * 180.0 / M_PI);
 			Printf("roth_aim: target at (%.0f %.0f %.0f), stand (%.0f %.0f %.0f), yaw %.1f pitch %.1f: the centre ray picks %s\n",
 				target.X, target.Y, target.Z, stand.X, stand.Y, fz, pmo->Angles.Yaw.Degrees(), pmo->Angles.Pitch.Degrees(), PickKindName(pk));
+			// The same pose in the original's terms, for the oracle's probe (tools/clickproof): position, angle,
+			// sector record offset and view pitch (the weapon port's -tan(pitch) * 128, clamped to the original's 126).
+			int ox, oy, oz, oa, osec;
+			PlayerMoveOriginalPose(ss->sectornum, DVector3(stand, fz), pmo->Angles.Yaw, ox, oy, oz, oa, osec);
+			double t = -pmo->Angles.Pitch.Tan() * 128.0;
+			if (t > 126.0) t = 126.0;
+			if (t < -126.0) t = -126.0;
+			Printf("CLICKPOSE %d %d %d %d %d %d\n", ox, oy, oz, oa, osec, (int)lround(t));
 			return;
 		}
 	}
 	Printf("roth_aim: target at (%.0f %.0f %.0f): no stand found whose centre ray picks it first\n", target.X, target.Y, target.Z);
+}
+
+// roth_proof_dump <label> -- the state the oracle's click probe dumps, in its format (tools/clickproof):
+// the inventory (id:quantity, hidden bit dropped), the item in each hand, the flags that are set.
+CCMD(roth_proof_dump)
+{
+	if (!g_core.IsAttached()) { Printf("roth_proof_dump: no game core\n"); return; }
+	const char *label = argv.argc() > 1 ? argv[1] : "-";
+	Inventory &inv = g_core.Items();
+	FString line;
+	line.Format("DUMP %s inv", label);
+	for (int i = 0; i < inv.Count(); i++)
+		if (inv.Slot(i).id != 0) line.AppendFormat(" %d:%d", (int)(inv.Slot(i).id & 0x7fff), (int)inv.Slot(i).quantity);
+	const int r = inv.RightHand(), l = inv.LeftHand();
+	line.AppendFormat(" | right %d left %d | flags", r >= 0 ? (int)(inv.Slot(r).id & 0x7fff) : 0, l >= 0 ? (int)(inv.Slot(l).id & 0x7fff) : 0);
+	const std::vector<uint8_t> &bm = g_core.Interp().State().g_dbase100_record_bitmap;
+	for (size_t i = 0; i < bm.size() && i < 0x400; i++)
+		for (int b = 0; b < 8; b++) if (bm[i] & (1 << b)) line.AppendFormat(" %d", (int)(i * 8 + b));
+	Printf("%s\n", line.GetChars());
 }
 
 CCMD(roth_inventory)
