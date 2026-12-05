@@ -536,4 +536,19 @@ bool PlayerMoveOriginalNow(int &x, int &y, int &z, int &angle, int &sectorOffset
 	return true;
 }
 
+// The original's map place -> the engine's (ToOriginal's inverse): the sector the original's own search finds there,
+// then that sector's room shift and the loader's wrap put back. False when the original finds no sector.
+bool PlayerMoveFromOriginal(int x, int y, int z, double &ex, double &ey, int &engineSector, int &sectorOffset)
+{
+	PlayerMove &pm = g_move.pm;
+	sectorOffset = pm.Locate(W16(x), W16(y), W16(z), 0);
+	if (sectorOffset == 0) return false;
+	engineSector = pm.SectorIndex((uint16_t)sectorOffset);
+	double dx = 0., dy = 0.;
+	if (engineSector >= 0) SectorShift(engineSector, dx, dy);
+	ex = x + dx + g_move.wrapX;
+	ey = y + dy + g_move.wrapY;
+	return true;
+}
+
 } // namespace roth
