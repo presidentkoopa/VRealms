@@ -5,7 +5,8 @@
 #    owner's PC) into the click probe's script: the same poses in the original's terms, the same clicks,
 #    the same dumps, at the same tics.
 # 2. clickprobe.c is built against the ROTH.C SDK and run in the ORIGINAL (ROTH.C, headless) on a new game.
-# 3. compare.py compares the port's roth_proof_dump lines with the original's, label by label.
+# 3. compare.py compares the port's roth_proof_dump lines with the original's, label by label, and the pose of
+#    every click; scancompare.py the roth_scan sweeps (tools/claude_bridge/cfg/scan_proof.cfg), cell by cell.
 #
 # Env: ROTHC (the built ROTH.C engine, default /home/claude/oracle_build/rothc/roth_c/roth),
 #      ROTHC_SDK (its sdk/include), ROTH_INSTALL (the retail install, holding ROTH/ and DATA/),
@@ -29,4 +30,7 @@ gcc -m32 -shared -fPIC -std=gnu11 -O1 -Wall -Wextra -I"$SDK" -o "$G/mods/clickpr
 python3 "$HERE/make_script.py" "$PORTLOG" "$WORK/script.txt"
 ( cd "$G" && CLICK_SCRIPT="$WORK/script.txt" CLICK_OUT="$WORK/original.log" timeout ${CLICK_TIMEOUT:-300} "$ROTHC" --game-dir . --headless > "$WORK/rothc.log" 2>&1 ) || true
 grep -q '^END$' "$WORK/original.log" || { echo "the original did not finish the script: $WORK/original.log, $WORK/rothc.log"; tail -5 "$WORK/rothc.log"; exit 1; }
-python3 "$HERE/compare.py" "$PORTLOG" "$WORK/original.log"
+rc=0
+python3 "$HERE/compare.py" "$PORTLOG" "$WORK/original.log" || rc=1
+if grep -q ' scan ' "$WORK/script.txt"; then python3 "$HERE/scancompare.py" "$PORTLOG" "$WORK/original.log" || rc=1; fi
+exit $rc

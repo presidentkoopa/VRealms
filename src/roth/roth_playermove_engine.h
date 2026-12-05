@@ -48,6 +48,8 @@ void PlayerMoveTick(FLevelLocals *level);
 // sector record's offset its own search finds (0: none). Read only; for test poses the oracle must
 // copy (roth_aim, tools/clickproof).
 bool PlayerMoveOriginalPose(int engineSector, const DVector3 &pos, DAngle yaw, int &x, int &y, int &z, int &angle, int &sectorOffset);
+void PlayerMoveToOriginal(int engineSector, double ex, double ey, double &ox, double &oy);
+bool PlayerMoveOriginalNow(int &x, int &y, int &z, int &angle, int &sectorOffset);
 // VR_ApplyRenderMove: a roomscale step (through the original's collision) or a teleport.
 // Returns false when the port does not own the player (the engine's own path runs).
 bool PlayerMoveRenderMove(player_t *player, bool teleport, double dx, double dy);

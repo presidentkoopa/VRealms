@@ -288,6 +288,13 @@ public:
 	PalettedPixels CreatePalettedPixels(int conversion, int frame = 0) override;
 	int CopyPixels(FBitmap* bmp, int conversion, int frame = 0) override;
 
+	// The source bytes exactly as given, before any translation: for Realms art the original's own palette indices,
+	// where index 0 is the hole its masked span rule skips (E/renderer.c:2635, 11727). The pick's texel test reads
+	// these (roth_runtime.cpp, RayObject), not CreatePalettedPixels, whose Remap[] could send another colour to 0.
+	// Column-major: texel (x, y) is RawPixels[x * GetHeight() + y]; row-major: RawPixels[y * GetWidth() + x].
+	const uint8_t* GetRawPixels() const { return RawPixels; }
+	bool IsColumnMajor() const { return ColumnMajor; }
+
 	//----------------------------------------------------------------------
 	// WHEN AND HOW OFTEN THESE CONVERT, so that a stall can be attributed
 	// rather than guessed at.

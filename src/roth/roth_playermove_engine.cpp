@@ -518,4 +518,22 @@ bool PlayerMoveOriginalPose(int engineSector, const DVector3 &pos, DAngle yaw, i
 	return sectorOffset != 0;
 }
 
+// Engine x,y in Realms sector `engineSector` -> the original's map space, exactly (ToOriginal).
+void PlayerMoveToOriginal(int engineSector, double ex, double ey, double &ox, double &oy)
+{
+	ToOriginal(engineSector, ex, ey, ox, oy);
+}
+
+// The original's pose as the movement port holds it now: the words a probe of the original reads (0x90a8e x, 0x90a96
+// y, 0x90a92 z, 0x90a8a angle, 0x90c12 sector). The view pitch is the pawn's (the pick reads Angles.Pitch), not
+// this file's. False before the movement has taken the pawn.
+bool PlayerMoveOriginalNow(int &x, int &y, int &z, int &angle, int &sectorOffset)
+{
+	const PlayerMove &pm = g_move.pm;
+	if (!g_move.synced) return false;
+	x = (int16_t)(uint16_t)(pm.x >> 16); y = (int16_t)(uint16_t)(pm.y >> 16); z = (int16_t)(uint16_t)(pm.z >> 16);
+	angle = pm.angle & 0x1ff; sectorOffset = pm.sector;
+	return true;
+}
+
 } // namespace roth

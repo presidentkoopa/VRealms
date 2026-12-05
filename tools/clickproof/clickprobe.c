@@ -9,6 +9,10 @@
  *     <frame> click primary|secondary                              one press giving that edge (examine /
  *                                                                  use) at the 3D view's centre
  *     <frame> dump <label>                                         the inventory, both hands, the flags
+ *     <frame> scan <dAngle> <dPitch> <n>                           an n x n sweep of the pinned pose's angle
+ *                                                                  and pitch words, one cell a frame, each
+ *                                                                  logged "S da dp kind ... word ... depth ..."
+ *                                                                  as roth_scan prints the port's
  *     <frame> quit
  * <frame> is the PORT's tic (35 a second, two of the original's 70 Hz ticks): a step runs on the first
  * gameplay frame at or after tick t0 + 2 * <frame>, t0 the first gameplay frame's g_frame_tick_counter,
@@ -45,7 +49,8 @@ struct step { int frame; char verb[16]; int a[6]; char label[32]; };
 static struct step g_steps[MAXSTEP];
 static int g_nsteps, g_next;
 static int g_pose, g_px, g_py, g_pz, g_pa, g_psec, g_ppitch;
-static int g_press;      /* frames left to report the button held: 1 primary, 2 secondary in the low bits */
+static int g_press;
+static int g_scan, g_scan_i, g_scan_n, g_scan_da, g_scan_dp, g_scan_a0, g_scan_p0;   /* the scan verb */      /* frames left to report the button held: 1 primary, 2 secondary in the low bits */
 
 static void cx(int *x, int *y)
 {
@@ -113,7 +118,8 @@ static void on_frame(const struct roth_api_v1 *api)
 	if (!g_have_t0) { g_t0 = RAM->u16(A_TICK); g_have_t0 = 1; }
 	g_now = (int)(uint16_t)(RAM->u16(A_TICK) - g_t0) / 2;
 	centre_mouse();
-	while (g_next < g_nsteps && g_steps[g_next].frame <= g_now)
+	/* a scan holds the script: it takes a frame a cell, and it reads only (later steps run after it) */
+	while (!g_scan && g_next < g_nsteps && g_steps[g_next].frame <= g_now)
 	{
 		struct step *s = &g_steps[g_next++];
 		if (!strcmp(s->verb, "pose"))
@@ -129,7 +135,33 @@ static void on_frame(const struct roth_api_v1 *api)
 			state();
 		}
 		else if (!strcmp(s->verb, "dump")) dump(s->label);
+		else if (!strcmp(s->verb, "scan"))
+		{
+			/* <frame> scan <dAngle> <dPitch> <n>: an n x n sweep of the pinned pose's angle and pitch, one per
+			 * frame, logging what the previous frame's cursor ray hit (a test of where a target is pickable). */
+			g_scan = 1; g_scan_i = -1; g_scan_da = s->a[0]; g_scan_dp = s->a[1]; g_scan_n = s->a[2];
+			g_scan_a0 = g_pa; g_scan_p0 = g_ppitch;
+			fprintf(g_out, "SCAN at %d %d %d angle %d sec %d pitch %d\n", (int16_t)RAM->u16(A_X), (int16_t)RAM->u16(A_Y),
+				(int16_t)RAM->u16(A_Z), RAM->u16(A_ANGLE), RAM->u16(A_SECTOR), (int32_t)RAM->u32(A_PITCH));
+		}
 		else if (!strcmp(s->verb, "quit")) { fprintf(g_out, "END\n"); fclose(g_out); g_out = NULL; exit(0); }
+	}
+	if (g_scan)
+	{
+		if (g_scan_i >= 0)
+		{
+			uint32_t def = RAM->u32(0x90a48 + 0xe);
+			fprintf(g_out, "S %d %d kind %u word %u depth %d face %u\n", g_pa - g_scan_a0, g_ppitch - g_scan_p0, RAM->u8(0x90a48 + 1),
+				RAM->u8(0x90a48 + 1) == 4 && def ? *(volatile uint16_t *)(uintptr_t)(def + 4) : 0,
+				(int32_t)RAM->u32(0x90a48 + 0x20), RAM->u16(0x90a48 + 8));
+		}
+		g_scan_i++;
+		if (g_scan_i >= g_scan_n * g_scan_n) { g_scan = 0; g_pa = g_scan_a0; g_ppitch = g_scan_p0; }
+		else
+		{
+			g_pa = g_scan_a0 + (g_scan_i % g_scan_n - g_scan_n / 2) * g_scan_da;
+			g_ppitch = g_scan_p0 + (g_scan_i / g_scan_n - g_scan_n / 2) * g_scan_dp;
+		}
 	}
 	if (g_pose)
 	{
@@ -250,6 +282,7 @@ static void on_load(const struct roth_api_v1 *api)
 		if (n < 2) continue;
 		const char *rest = strstr(line, s->verb) + strlen(s->verb);
 		if (!strcmp(s->verb, "pose")) sscanf(rest, "%d %d %d %d %d %d", &s->a[0], &s->a[1], &s->a[2], &s->a[3], &s->a[4], &s->a[5]);
+		else if (!strcmp(s->verb, "scan")) sscanf(rest, "%d %d %d", &s->a[0], &s->a[1], &s->a[2]);
 		else sscanf(rest, "%31s", s->label);
 		g_nsteps++;
 	}

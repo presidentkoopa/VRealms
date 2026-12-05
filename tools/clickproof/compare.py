@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """compare.py <port log> <oracle log> -- the DUMP lines of the port's roth_proof_dump and the original's
-click probe, label by label: inventory, the item in each hand, the flags. Exit 0 when every label agrees."""
+click probe, label by label: inventory, the item in each hand, the flags. Then the pose each click was
+taken from: the port's CLICKAT against the original's read-back ("  at ...") at the same click, in order.
+Exit 0 when every label and every pose agrees."""
 import re, sys
 def dumps(path):
     d = {}
@@ -21,4 +23,14 @@ for k in p:
 for k in o:
     if k not in p: print('MISSING in the port: %s' % k); bad += 1
 print('%d label(s), %d differ' % (len(p), bad))
-sys.exit(1 if bad else 0)
+pc = [tuple(int(v) for v in m.groups()) for m in (re.match(r'CLICKAT (-?\d+) (-?\d+) (-?\d+) (-?\d+) (-?\d+) (-?\d+)', l) for l in open(sys.argv[1], errors='replace')) if m]
+oc = [tuple(int(v) for v in m.groups()) for m in (re.match(r'\s+at (-?\d+) (-?\d+) (-?\d+) angle (\d+) sec (\d+) pitch (-?\d+)', l) for l in open(sys.argv[2], errors='replace')) if m]
+pbad = 0
+for i in range(max(len(pc), len(oc))):
+    a = pc[i] if i < len(pc) else None
+    b = oc[i] if i < len(oc) else None
+    if a != b:
+        pbad += 1
+        print('POSE %2d  port %s  original %s' % (i, a, b))
+print('%d click pose(s), %d differ (x y z angle sector pitch)' % (max(len(pc), len(oc)), pbad))
+sys.exit(1 if bad or pbad else 0)

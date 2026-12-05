@@ -71,6 +71,8 @@
 #include "r_data/sprites.h"  // the sprite tables, for an object's pick box
 #include "r_state.h"
 #include "texturemanager.h"   // ReapplyWallFace: a swapped-in picture's size
+#include "image.h"            // FPalettedMemoryImage: an object's raw texels, for the pick (RayObject)
+#include "textures.h"         // FTexture::GetImage
 #include "p_trace.h"       // Trace, for the pick (PickFrom)
 #include "printf.h"
 #include "c_dispatch.h"
@@ -7606,39 +7608,99 @@ static bool RayBox(const DVector3 &o, const DVector3 &d, const DVector3 &lo, con
 	return true;
 }
 
-// THE ORIGINAL'S OBJECT IS A FLAT PICTURE at the object's own place: a camera-facing one is drawn at the depth of
-// its centre, square to the view (E/renderer.c, the sprite projection), and a fixed-angle one (renderType bit 7) as a
-// vertical quad whose normal is its bearing (renderer.c:6095-6147; RF_WALLSPRITE here, roth_objects.cpp). So the ray
-// meets it on that plane, within the picture's width and height -- never on a box as deep as the picture is wide.
-// The box let a wide picture hung just behind a wall poke through it: chapter 1's #348 in STUDY1 stands 14 units
-// behind the one-sided face at file offset 33230 (y 3320), its box entered the ray 7 units before the face did, and
-// the port examined what the original's ray, stopping on the face at depth 274, never reaches (tools/clickproof,
-// 2026-12-05). On the plane, the hit's depth is the picture's own, which is the depth the original's record carries
-// (2z + 64, z the centre's distance along the view) and its reach gate (0x258) reads. A facing picture faces the
-// RAY's horizontal direction: for the centre ray that is the view, for a hand's ray it is the hand's line of sight.
-// Still coarser than the original (the first OPAQUE texel, renderer.c:3261-3283): the picture's whole rectangle,
-// centred on the object. A mesh (no picture) is its box.
-static bool RayObject(const DVector3 &o, const DVector3 &d, AActor *mo, double &t)
+// THE ORIGINAL'S OBJECT IS A FLAT PICTURE at the object's own place, and its pick is the picture's first OPAQUE texel
+// (E/renderer.c:3261-3283: the cursor pass samples the texel and a 0 -- the hole of the masked span rule, renderer.c
+// 2635 / 11727 -- builds no record). A camera-facing picture is drawn square to the view at its centre's depth; a
+// fixed-angle one (renderType bit 7) is a vertical quad on its bearing (renderer.c:6095-6147; RF_WALLSPRITE here,
+// roth_objects.cpp). So the ray meets the object where it meets that plane, inside the picture, on a texel that is
+// not 0 -- the same test the original's cursor makes, on the same bytes.
+//
+// Two faults this replaces, both found by tools/clickproof against the original (2026-12-05):
+//   * an axis-aligned box as deep as the picture is wide: chapter 1's #348 in STUDY1 stands 14 units behind the
+//     one-sided face at file offset 33230 (y 3320); its box entered the ray before the face, and the port examined
+//     what the original's ray, stopping on the face at depth 274, never reaches;
+//   * the picture's whole rectangle: #348 is an easel with no canvas, and the original's ray at its middle passes
+//     between the legs to the wall behind (a sweep of the original's view across it: hits on the two uprights only).
+// On the plane, the hit's depth is the picture's own, the depth the original's record carries (2z + 64, z the
+// centre's distance along the view) and its reach gate (0x258) reads.
+//
+// The picture is placed the way the renderer places it (hw_sprites.cpp, HWSprite::Process and CalculateVertices),
+// so what is picked is what is drawn: the rotation drawn for this eye (GetSpriteFrame on the eye's bearing), its
+// mirroring, the image's rectangle (positioning 0: the image's own pixels at their own place -- the expanded and
+// trimmed copy the renderer may draw keeps them there), scaled by the actor's scale, slid by its sprite offset along
+// the view's side axis (HandleSpriteOffsets). A camera-facing picture faces `viewVec`: the viewer's view direction.
+// Its texels are the image's raw bytes, the original's palette indices (FPalettedMemoryImage::GetRawPixels). A
+// picture that is not Realms art (no such bytes) is its whole rectangle, and a mesh (no picture) is its box.
+static bool RayObject(const DVector3 &o, const DVector3 &d, const DVector2 &viewVec, AActor *mo, double &t)
 {
 	DVector3 lo, hi;
 	if (!ObjectPickBox(mo, lo, hi)) return RayBox(o, d, lo, hi, t);
-	DVector2 n;
-	if ((mo->renderflags & RF_SPRITETYPEMASK) == RF_WALLSPRITE) n = mo->Angles.Yaw.ToVector(1.0);
-	else
+	const int spr = mo->sprite;
+	if (spr < 0 || spr >= (int)sprites.Size()) return false;
+
+	// The drawn rotation and its mirroring (hw_sprites.cpp:1472-1493, 1543-1563).
+	const DVector3 thingpos = mo->Pos();
+	bool mirror = false;
+	const DAngle ang = (thingpos - o).Angle();
+	const FTextureID patch = sprites[spr].GetSpriteFrame(mo->frame, -1, mo->GetSpriteAngle(ang, 1.0), &mirror,
+		!!(mo->renderflags & RF_SPRITEFLIP));
+	if (!patch.isValid()) return false;
+	FGameTexture *tex = TexMan.GetGameTexture(patch, false);
+	if (tex == nullptr || !tex->isValid()) return false;
+	const bool xflip = !!(mo->renderflags & RF_XFLIP) != !!(mo->renderflags & RF_SPRITEFLIP);
+	const bool flipped = mirror != xflip;
+
+	// The rectangle (hw_sprites.cpp:1553-1605).
+	auto r = tex->GetSpritePositioning(0).GetSpriteRect();
+	if (flipped) r.left = -r.width - r.left;
+	const DVector2 sprscale = mo->InterpolatedScale(1.0);
+	r.Scale((float)sprscale.X, (float)sprscale.Y);
+	if (((mo->renderflags & RF_ROLLSPRITE) || (mo->renderflags2 & RF2_SQUAREPIXELS)) && !(mo->renderflags2 & RF2_STRETCHPIXELS)
+		&& g.level != nullptr)
 	{
-		const double len = d.XY().Length();
-		if (len < 1e-9) return RayBox(o, d, lo, hi, t);   // straight up or down: no facing plane
-		n = d.XY() / len;
+		const double ps = g.level->pixelstretch, mult = 1.0 / sqrt(ps);
+		r.Scale((float)(mult * ps), (float)mult);
 	}
+	if (r.width <= 0 || r.height <= 0) return false;
+	const double rightfac = -r.left, leftfac = rightfac - r.width;
+
+	// Where it stands: the actor plus its world offset, a camera-facing picture less its floorclip (1390-1395), slid
+	// by the sprite offset along the view's side axis and up (HandleSpriteOffsets: the side vector is the view's left).
+	const bool wall = (mo->renderflags & RF_SPRITETYPEMASK) == RF_WALLSPRITE;
+	const DVector2 viewLeft(-viewVec.Y, viewVec.X);
+	DVector2 c = thingpos.XY() + mo->WorldOffset.XY() + viewLeft * mo->GetSpriteOffset(false);
+	double z = thingpos.Z + mo->WorldOffset.Z + mo->GetSpriteOffset(true);
+	if (!wall) z -= mo->Floorclip;
+	const double z1 = z - r.top, z2 = z1 - r.height;   // its top and its bottom
+
+	// Its plane: a camera-facing picture spans the view's left axis (x1 = x - viewvecY * fac, y1 = y + viewvecX * fac);
+	// a fixed-angle one spans (sin yaw, -cos yaw) (x1 = x + viewvecY * fac, y1 = y - viewvecX * fac).
+	DVector2 axis;
+	if (wall) { const DVector2 yv = mo->Angles.Yaw.ToVector(1.0); axis = DVector2(yv.Y, -yv.X); }
+	else axis = viewLeft;
+	const DVector2 n(-axis.Y, axis.X);                    // the plane's normal
 	const double denom = d.XY() | n;
-	if (fabs(denom) < 1e-9) return false;                 // edge-on to a fixed-angle picture
-	const DVector2 c = mo->Pos().XY();
+	if (fabs(denom) < 1e-9) return false;                 // the ray runs along the picture
 	t = ((c - o.XY()) | n) / denom;
 	if (t < 0) return false;
 	const DVector3 p = o + d * t;
-	const double half = (hi.X - lo.X) * 0.5;
-	const double lateral = (p.XY() - c) | DVector2(-n.Y, n.X);
-	return fabs(lateral) <= half && p.Z >= lo.Z && p.Z <= hi.Z;
+	const double fac = (p.XY() - c) | axis;
+	if (fac < leftfac || fac > rightfac || p.Z > z1 || p.Z < z2) return false;
+
+	// The texel. Unmirrored, the leftfac edge carries the image's right column (ul = UR); mirrored, its left
+	// (hw_sprites.cpp:1555-1562). Row 0 is the top (vt at z1), swapped by RF_YFLIP.
+	double u = (fac - leftfac) / (rightfac - leftfac);
+	if (!flipped) u = 1.0 - u;
+	double v = (z1 - p.Z) / (z1 - z2);
+	if (mo->renderflags & RF_YFLIP) v = 1.0 - v;
+	FTexture *base = tex->GetTexture();
+	auto *image = base != nullptr ? dynamic_cast<FPalettedMemoryImage *>(base->GetImage()) : nullptr;
+	if (image == nullptr || image->GetRawPixels() == nullptr) return true;   // not Realms art: the rectangle
+	const int w = image->GetWidth(), h = image->GetHeight();
+	if (w <= 0 || h <= 0) return false;
+	const int tx = std::clamp((int)floor(u * w), 0, w - 1), ty = std::clamp((int)floor(v * h), 0, h - 1);
+	const uint8_t texel = image->IsColumnMajor() ? image->GetRawPixels()[tx * h + ty] : image->GetRawPixels()[ty * w + tx];
+	return texel != 0;
 }
 
 bool PickFrom(AActor *who, const DVector3 &start, const DVector3 &dir,
@@ -7676,6 +7738,11 @@ bool PickFrom(AActor *who, const DVector3 &start, const DVector3 &dir,
 	// of the sprite (E/renderer.c:3261-3283); the picture's rectangle on its
 	// plane is coarser than that (RayObject says how).
 	const double objLimit = std::min({ range, scan.firstSurface, scan.found ? scan.best.dist : 1e18 });
+	// The direction a camera-facing picture faces: the viewer's view (the player's yaw; hw_sprites.cpp builds the
+	// quad on vp.ViewVector), else the ray's own heading. For the centre ray they are the same.
+	DVector2 viewVec = who->player != nullptr ? who->Angles.Yaw.ToVector(1.0) : dir.XY();
+	if (viewVec.Length() < 1e-9) viewVec = who->Angles.Yaw.ToVector(1.0);
+	viewVec.MakeUnit();
 	{
 		double bestT = objLimit;
 		AActor *bestMo = nullptr;
@@ -7694,7 +7761,7 @@ bool PickFrom(AActor *who, const DVector3 &start, const DVector3 &dir,
 					if ((rel - dir * along).LengthSquared() > 384.0 * 384.0) continue;
 				}
 				double t;
-				if (RayObject(start, dir, mo, t) && t >= 0 && t < bestT) { bestT = t; bestMo = mo; }
+				if (RayObject(start, dir, viewVec, mo, t) && t >= 0 && t < bestT) { bestT = t; bestMo = mo; }
 			}
 		if (bestMo != nullptr)
 		{
@@ -9318,6 +9385,46 @@ CCMD(roth_fire)
 	gPendingDialogue.push_back(100000 + idx);
 }
 
+// roth_scan <dAngle> <dPitch> <n> -- a TEST SWEEP, the port's half of tools/clickproof's `scan` verb: from where the
+// player stands, n x n centre rays at the original's angle word plus (i % n - n/2) * dAngle and its pitch word plus
+// (i / n - n/2) * dPitch, each printed as "S <da> <dp> kind <record type> word <object picture word> depth <depth>" --
+// the same line the probe prints from the original's pick record (type at +1, the object's word at def+4, the depth
+// at +0x20), so the two maps of where a target is pickable can be laid side by side. Not a rule of the game.
+CCMD(roth_scan)
+{
+	if (argv.argc() < 4) { Printf("roth_scan <dAngle> <dPitch> <n>\n"); return; }
+	if (!g.active || g.level == nullptr) { Printf("roth_scan: no Realms level\n"); return; }
+	AActor *pmo = (consoleplayer >= 0 && consoleplayer < MAXPLAYERS) ? players[consoleplayer].mo : nullptr;
+	if (pmo == nullptr || pmo->player == nullptr) { Printf("roth_scan: no player\n"); return; }
+	const int da = atoi(argv[1]), dp = atoi(argv[2]), n = std::clamp(atoi(argv[3]), 1, 64);
+	const int oa = (int)floor((pmo->Angles.Yaw.Degrees() - 90.0) * 512.0 / 360.0 + 1e-6);
+	const int ot = (int)lround(-pmo->Angles.Pitch.Tan() * 128.0);
+	const DVector3 eye(pmo->Pos().XY(), pmo->player->viewz);
+	int ox = 0, oy = 0, oz = 0, oang = 0, osec = 0;
+	PlayerMoveOriginalNow(ox, oy, oz, oang, osec);
+	Printf("SCAN at %d %d %d angle %d sec %d pitch %d eye %.1f\n", ox, oy, oz, oa & 0x1ff, osec, ot, pmo->player->viewz - pmo->Z());
+	for (int i = 0; i < n * n; i++)
+	{
+		const int a = oa + (i % n - n / 2) * da, t = ot + (i / n - n / 2) * dp;
+		const DAngle yaw = DAngle::fromDeg(90.0 + a * 360.0 / 512.0);
+		const DAngle pitch = DAngle::fromDeg(atan(-t / 128.0) * 180.0 / M_PI);
+		const DVector3 dir(yaw.Cos() * pitch.Cos(), yaw.Sin() * pitch.Cos(), -pitch.Sin());
+		Pick pk;
+		int kind = 0, word = 0, depth = 0;
+		if (PickFrom(pmo, eye, dir, 2600.0 / std::max(0.05, pitch.Cos()), pk))
+		{
+			ResolvedPick rp;
+			if (ResolvePick(pk, rp))
+			{
+				kind = rp.type;
+				if (rp.type == 4 && rp.obj != nullptr) word = rp.obj->textureIndex | (rp.obj->textureSource << 8);
+			}
+			depth = (int)lround(PickDepthOfZ((pk.hitPos.XY() - eye.XY()) | yaw.ToVector(1.0)));
+		}
+		Printf("S %d %d kind %d word %d depth %d\n", a - oa, t - ot, kind, word, depth);
+	}
+}
+
 // roth_aim <record> [n] [distance]  |  roth_aim obj <sector> <index> [distance] -- a TEST POSE, the way the
 // oracle pins one: stand the player where the view's centre ray meets the target first, and look at it, so a
 // following "roth_click use|examine" clicks it at the crosshair. Not a rule of the game. The target: an object
@@ -9427,20 +9534,44 @@ CCMD(roth_aim)
 			else if (wantSide >= 0) hit = resolved && rp.type == 3 && rp.sideIdx == wantSide;   // a shut leaf is its room face
 			else if (wantSector != nullptr) hit = pk.kind == Pick::Flat && pk.sector == wantSector;
 			if (!hit) continue;
-			pmo->SetOrigin(DVector3(stand, fz), false);
-			pmo->Vel.Zero();
-			pmo->Angles.Yaw = DAngle::fromDeg(atan2(d.Y, d.X) * 180.0 / M_PI);
-			pmo->Angles.Pitch = DAngle::fromDeg(-atan2(d.Z, d.XY().Length()) * 180.0 / M_PI);
-			Printf("roth_aim: target at (%.0f %.0f %.0f), stand (%.0f %.0f %.0f), yaw %.1f pitch %.1f: the centre ray picks %s\n",
-				target.X, target.Y, target.Z, stand.X, stand.Y, fz, pmo->Angles.Yaw.Degrees(), pmo->Angles.Pitch.Degrees(), PickKindName(pk));
-			// The same pose in the original's terms, for the oracle's probe (tools/clickproof): position, angle,
-			// sector record offset and view pitch (the weapon port's -tan(pitch) * 128, clamped to the original's 126).
+			// THE POSE BOTH ENGINES TAKE. The original's pose is integers -- position, a 512-a-turn angle, a pitch
+			// word (0x90a8e.., 0x90a8a, 0x90a74) -- and the probe pins exactly what CLICKPOSE prints. So the port is
+			// put at exactly that pose too, and the stand is kept only if the pick from it still meets the target:
+			// a thin target (an easel's leg) is missed by the 0.7 degrees an unrounded angle can be off.
 			int ox, oy, oz, oa, osec;
-			PlayerMoveOriginalPose(ss->sectornum, DVector3(stand, fz), pmo->Angles.Yaw, ox, oy, oz, oa, osec);
-			double t = -pmo->Angles.Pitch.Tan() * 128.0;
-			if (t > 126.0) t = 126.0;
-			if (t < -126.0) t = -126.0;
-			Printf("CLICKPOSE %d %d %d %d %d %d\n", ox, oy, oz, oa, osec, (int)lround(t));
+			PlayerMoveOriginalPose(ss->sectornum, DVector3(stand, fz), DAngle::fromDeg(atan2(d.Y, d.X) * 180.0 / M_PI), ox, oy, oz, oa, osec);
+			// -tan(pitch) * 128 with pitch = -atan2(dz, planar): the word is tan(elevation) * 128
+			double tWord = d.Z / d.XY().Length() * 128.0;
+			if (tWord > 126.0) tWord = 126.0;
+			if (tWord < -126.0) tWord = -126.0;
+			const int ot = (int)lround(tWord);
+			// the original's angle word as an exact yaw (a hair past it, so the port's own floor reads the same word)
+			const DAngle snapYaw = DAngle::fromDeg(90.0 + (oa + 1e-7) * 360.0 / 512.0);
+			const DAngle snapPitch = DAngle::fromDeg(atan(-ot / 128.0) * 180.0 / M_PI);
+			// the original's whole x and y, back in the engine's terms (ToOriginal shifts per sector; drop its fraction)
+			double exo, eyo;
+			PlayerMoveToOriginal(ss->sectornum, stand.X, stand.Y, exo, eyo);
+			const DVector2 snapStand(stand.X - (exo - ox), stand.Y - (eyo - oy));
+			const DVector3 snapEye(snapStand, fz + pmo->player->viewheight);
+			const DVector3 snapDir(snapYaw.Cos() * snapPitch.Cos(), snapYaw.Sin() * snapPitch.Cos(), -snapPitch.Sin());
+			Pick spk;
+			if (!PickFrom(pmo, snapEye, snapDir, d.Length() + 256.0, spk)) continue;
+			ResolvedPick srp;
+			const bool sres = ResolvePick(spk, srp);
+			bool shit = false;
+			if (wantActor != nullptr) shit = spk.kind == Pick::Prop && spk.actor == wantActor;
+			else if (wantSide >= 0) shit = sres && srp.type == 3 && srp.sideIdx == wantSide;
+			else if (wantSector != nullptr) shit = spk.kind == Pick::Flat && spk.sector == wantSector;
+			if (!shit) continue;
+			pmo->SetOrigin(DVector3(snapStand, fz), false);
+			pmo->Vel.Zero();
+			pmo->Angles.Yaw = snapYaw;
+			pmo->Angles.Pitch = snapPitch;
+			Printf("roth_aim: target at (%.0f %.0f %.0f), stand (%.0f %.0f %.0f), yaw %.2f pitch %.2f: the centre ray picks %s\n",
+				target.X, target.Y, target.Z, snapStand.X, snapStand.Y, fz, snapYaw.Degrees(), snapPitch.Degrees(), PickKindName(spk));
+			// The same pose in the original's terms, for the oracle's probe (tools/clickproof): position, angle,
+			// sector record offset and view pitch word (the weapon port's -tan(pitch) * 128, clamped to the original's 126).
+			Printf("CLICKPOSE %d %d %d %d %d %d\n", ox, oy, oz, oa, osec, ot);
 			return;
 		}
 	}

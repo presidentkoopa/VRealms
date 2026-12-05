@@ -35,6 +35,7 @@
 #include "roth_invscreen.h"
 #include "roth_actors_engine.h"
 #include "roth_cursor.h"
+#include "roth_playermove_engine.h"   // PlayerMoveOriginalNow (CLICKAT)
 
 #include "actor.h"
 #include "d_player.h"
@@ -60,6 +61,7 @@ namespace
 GameplayFrameState s;
 uint32_t prevButtons = 0;
 uint8_t pendingPrimary = 0, pendingSecondary = 0;   // roth_click (the test driver)
+bool testEdge = false;                               // this tic's edge came from roth_click: log the pose it is taken from
 int32_t lastShape = 0x240;
 bool active = false;
 
@@ -205,8 +207,8 @@ void ClickInput(player_t *player)
 	prevButtons = b;
 	if ((held & 1) && !(prev & 1)) s.primaryEdge = 0xff;
 	if ((held & 2) && !(prev & 2)) s.secondaryEdge = 0xff;
-	if (pendingPrimary) { s.primaryEdge = 0xff; pendingPrimary = 0; }
-	if (pendingSecondary) { s.secondaryEdge = 0xff; pendingSecondary = 0; }
+	if (pendingPrimary) { s.primaryEdge = 0xff; pendingPrimary = 0; testEdge = true; }
+	if (pendingSecondary) { s.secondaryEdge = 0xff; pendingSecondary = 0; testEdge = true; }
 	s.buttonsPrev = held;
 
 	// A mode that is not the game frame's takes the click first (and the edge with it, as
@@ -226,6 +228,17 @@ void ClickFrame(player_t *player)
 	if (edge && roth_click_debug)
 		Printf("roth_click: %s%s, cursor type %d, examinable %d\n", s.primaryEdge ? "primary " : "", s.secondaryEdge ? "secondary" : "",
 			s.cursorType, s.cursorCount);
+	if (edge && testEdge)
+	{
+		// The pose this click is taken from, in the original's words: what tools/clickproof compares with the
+		// original's read-back at the same click (position, sector from the movement port; angle and pitch word
+		// from the view the pick uses).
+		int ox = 0, oy = 0, oz = 0, oa = 0, osec = 0;
+		PlayerMoveOriginalNow(ox, oy, oz, oa, osec);
+		const int pitchWord = (int)lround(-player->mo->Angles.Pitch.Tan() * 128.0);
+		Printf("CLICKAT %d %d %d %d %d %d\n", ox, oy, oz, s.playerAngle, osec, pitchWord);
+	}
+	testEdge = false;
 	FrameOnEngine c(player);
 	RunGameplayFrame(s, c);
 }
