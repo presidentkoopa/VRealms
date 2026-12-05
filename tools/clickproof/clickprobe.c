@@ -141,19 +141,22 @@ static void on_frame(const struct roth_api_v1 *api)
 			 * frame, logging what the previous frame's cursor ray hit (a test of where a target is pickable). */
 			g_scan = 1; g_scan_i = -1; g_scan_da = s->a[0]; g_scan_dp = s->a[1]; g_scan_n = s->a[2];
 			g_scan_a0 = g_pa; g_scan_p0 = g_ppitch;
-			fprintf(g_out, "SCAN at %d %d %d angle %d sec %d pitch %d\n", (int16_t)RAM->u16(A_X), (int16_t)RAM->u16(A_Y),
-				(int16_t)RAM->u16(A_Z), RAM->u16(A_ANGLE), RAM->u16(A_SECTOR), (int32_t)RAM->u32(A_PITCH));
+
 		}
 		else if (!strcmp(s->verb, "quit")) { fprintf(g_out, "END\n"); fclose(g_out); g_out = NULL; exit(0); }
 	}
 	if (g_scan)
 	{
+		if (g_scan_i == 0)   /* the pose is pinned by now (the first cell's frame has run) */
+			fprintf(g_out, "SCAN at %d %d %d angle %d sec %d pitch %d\n", (int16_t)RAM->u16(A_X), (int16_t)RAM->u16(A_Y),
+				(int16_t)RAM->u16(A_Z), g_scan_a0, RAM->u16(A_SECTOR), g_scan_p0);
 		if (g_scan_i >= 0)
 		{
 			uint32_t def = RAM->u32(0x90a48 + 0xe);
-			fprintf(g_out, "S %d %d kind %u word %u depth %d face %u\n", g_pa - g_scan_a0, g_ppitch - g_scan_p0, RAM->u8(0x90a48 + 1),
-				RAM->u8(0x90a48 + 1) == 4 && def ? *(volatile uint16_t *)(uintptr_t)(def + 4) : 0,
-				(int32_t)RAM->u32(0x90a48 + 0x20), RAM->u16(0x90a48 + 8));
+			/* +6 / +4: the texel the cursor pass sampled (sprite_secondary_writeout, renderer.c:3274-3275) */
+			fprintf(g_out, "S %d %d kind %u word %u depth %d tex %u %u face %u\n", g_pa - g_scan_a0, g_ppitch - g_scan_p0,
+				RAM->u8(0x90a48 + 1), RAM->u8(0x90a48 + 1) == 4 && def ? *(volatile uint16_t *)(uintptr_t)(def + 4) : 0,
+				(int32_t)RAM->u32(0x90a48 + 0x20), RAM->u16(0x90a48 + 6), RAM->u16(0x90a48 + 4), RAM->u16(0x90a48 + 8));
 		}
 		g_scan_i++;
 		if (g_scan_i >= g_scan_n * g_scan_n) { g_scan = 0; g_pa = g_scan_a0; g_ppitch = g_scan_p0; }

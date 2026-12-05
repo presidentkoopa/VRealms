@@ -7698,7 +7698,7 @@ static bool BuildObjectPicture(AActor *mo, const DVector3 &eye, const DVector2 &
 // Whether the picture is opaque at (fac along its axis, z): the image's raw byte there is not 0. Unmirrored, the
 // leftfac edge carries the image's right column (ul = UR); mirrored, its left (hw_sprites.cpp:1555-1562). Row 0 is the
 // top (vt at z1), swapped by RF_YFLIP. Art that is not Realms bytes is its whole rectangle.
-static bool ObjectPictureOpaque(const ObjectPicture &pic, double fac, double z)
+static bool ObjectPictureOpaque(const ObjectPicture &pic, double fac, double z, int *col = nullptr, int *row = nullptr)
 {
 	if (fac < pic.leftfac || fac > pic.rightfac || z > pic.z1 || z < pic.z2) return false;
 	if (pic.image == nullptr) return true;
@@ -7708,11 +7708,14 @@ static bool ObjectPictureOpaque(const ObjectPicture &pic, double fac, double z)
 	if (pic.yflip) v = 1.0 - v;
 	const int w = pic.image->GetWidth(), h = pic.image->GetHeight();
 	const int tx = std::clamp((int)floor(u * w), 0, w - 1), ty = std::clamp((int)floor(v * h), 0, h - 1);
+	if (col != nullptr) *col = tx;
+	if (row != nullptr) *row = ty;
 	const uint8_t *raw = pic.image->GetRawPixels();
 	return (pic.image->IsColumnMajor() ? raw[tx * h + ty] : raw[ty * w + tx]) != 0;
 }
 
-static bool RayObject(const DVector3 &o, const DVector3 &d, const DVector2 &viewVec, AActor *mo, double &t)
+static bool RayObject(const DVector3 &o, const DVector3 &d, const DVector2 &viewVec, AActor *mo, double &t,
+	int *col = nullptr, int *row = nullptr)
 {
 	DVector3 lo, hi;
 	if (!ObjectPickBox(mo, lo, hi)) return RayBox(o, d, lo, hi, t);
@@ -7723,7 +7726,7 @@ static bool RayObject(const DVector3 &o, const DVector3 &d, const DVector2 &view
 	t = ((pic.c - o.XY()) | pic.n) / denom;
 	if (t < 0) return false;
 	const DVector3 p = o + d * t;
-	return ObjectPictureOpaque(pic, (p.XY() - pic.c) | pic.axis, p.Z);
+	return ObjectPictureOpaque(pic, (p.XY() - pic.c) | pic.axis, p.Z, col, row);
 }
 
 // Points of `mo`'s picture as an eye at `eye` looking along `viewVec` sees it, on texels that are not holes, nearest
@@ -7791,6 +7794,7 @@ bool PickFrom(AActor *who, const DVector3 &start, const DVector3 &dir,
 	{
 		double bestT = objLimit;
 		AActor *bestMo = nullptr;
+		int bestCol = -1, bestRow = -1;
 		for (size_t sct = 0; sct < g.map.objects.size(); sct++)
 			for (size_t i = 0; i < g.map.objects[sct].size(); i++)
 			{
@@ -7806,7 +7810,8 @@ bool PickFrom(AActor *who, const DVector3 &start, const DVector3 &dir,
 					if ((rel - dir * along).LengthSquared() > 384.0 * 384.0) continue;
 				}
 				double t;
-				if (RayObject(start, dir, viewVec, mo, t) && t >= 0 && t < bestT) { bestT = t; bestMo = mo; }
+				int col = -1, row = -1;
+				if (RayObject(start, dir, viewVec, mo, t, &col, &row) && t >= 0 && t < bestT) { bestT = t; bestMo = mo; bestCol = col; bestRow = row; }
 			}
 		if (bestMo != nullptr)
 		{
@@ -7815,6 +7820,8 @@ bool PickFrom(AActor *who, const DVector3 &start, const DVector3 &dir,
 			scan.best.actor  = bestMo;
 			scan.best.hitPos = start + dir * bestT;
 			scan.best.dist   = bestT;
+			scan.best.texCol = bestCol;
+			scan.best.texRow = bestRow;
 			scan.found = true;
 		}
 	}
@@ -9432,9 +9439,10 @@ CCMD(roth_fire)
 
 // roth_scan <dAngle> <dPitch> <n> -- a TEST SWEEP, the port's half of tools/clickproof's `scan` verb: from where the
 // player stands, n x n centre rays at the original's angle word plus (i % n - n/2) * dAngle and its pitch word plus
-// (i / n - n/2) * dPitch, each printed as "S <da> <dp> kind <record type> word <object picture word> depth <depth>" --
-// the same line the probe prints from the original's pick record (type at +1, the object's word at def+4, the depth
-// at +0x20), so the two maps of where a target is pickable can be laid side by side. Not a rule of the game.
+// (i / n - n/2) * dPitch, each printed as "S <da> <dp> kind <record type> word <object picture word> depth <depth>
+// tex <column> <row>" -- the line the probe prints from the original's pick record (type at +1, the object's word at
+// def+4, the depth at +0x20, the sampled texel at +6 / +4), so the two maps of where a target is pickable, and of
+// which texel each ray meets, can be laid side by side. Not a rule of the game.
 CCMD(roth_scan)
 {
 	if (argv.argc() < 4) { Printf("roth_scan <dAngle> <dPitch> <n>\n"); return; }
@@ -9455,7 +9463,7 @@ CCMD(roth_scan)
 		const DAngle pitch = DAngle::fromDeg(atan(-t / 128.0) * 180.0 / M_PI);
 		const DVector3 dir(yaw.Cos() * pitch.Cos(), yaw.Sin() * pitch.Cos(), -pitch.Sin());
 		Pick pk;
-		int kind = 0, word = 0, depth = 0;
+		int kind = 0, word = 0, depth = 0, col = -1, row = -1;
 		// the view along the ray, as the original's is in each cell (a camera-facing picture faces the view)
 		pmo->Angles.Yaw = yaw;
 		pmo->Angles.Pitch = pitch;
@@ -9465,11 +9473,11 @@ CCMD(roth_scan)
 			if (ResolvePick(pk, rp))
 			{
 				kind = rp.type;
-				if (rp.type == 4 && rp.obj != nullptr) word = rp.obj->textureIndex | (rp.obj->textureSource << 8);
+				if (rp.type == 4 && rp.obj != nullptr) { word = rp.obj->textureIndex | (rp.obj->textureSource << 8); col = pk.texCol; row = pk.texRow; }
 			}
 			depth = (int)lround(PickDepthOfZ((pk.hitPos.XY() - eye.XY()) | yaw.ToVector(1.0)));
 		}
-		Printf("S %d %d kind %d word %d depth %d\n", a - oa, t - ot, kind, word, depth);
+		Printf("S %d %d kind %d word %d depth %d tex %d %d\n", a - oa, t - ot, kind, word, depth, col, row);
 	}
 	pmo->Angles.Yaw = DAngle::fromDeg(90.0 + (oa + 1e-7) * 360.0 / 512.0);
 	pmo->Angles.Pitch = DAngle::fromDeg(atan(-ot / 128.0) * 180.0 / M_PI);

@@ -336,6 +336,9 @@ struct Pick
 	// trace tells them apart by which plane it met and by its 3D floor.
 	bool      ceiling = false;
 	const void *ffloor = nullptr; // the trace's F3DFloor*, non-null on a mid-platform
+	// Prop only: the picture's texel the ray stopped on (column from the image's left, row from its top), -1 for
+	// art that is not Realms bytes. Read by roth_scan, to set against the original's pick record (+6 / +4).
+	int       texCol = -1, texRow = -1;
 };
 
 // Trace one ray and say what Realms thing is at the end of it. Nearest wins,
