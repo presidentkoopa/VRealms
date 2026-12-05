@@ -91,11 +91,19 @@ public:
 		SoundPrimeVoiceClip(clip);                  // install_voice_sos_callback, audio.c:1288
 	}
 	void VoiceStopped() override { SoundVoiceStop(); }      // sos_stop_voice, audio.c:1338
-	// The driver's end-of-stream callback (audio.c:1178), polled.
-	void PollVoice()
+	// The driver's end-of-stream callback (audio.c:1178): THE CLIP'S OWN LENGTH ON THE GAME'S CLOCK. The original's
+	// driver drains the stream at a fixed rate a 70 Hz tick whether or not anything is listening (the oracle host's
+	// pump: 1260 bytes a tick), and the dialogue holds its last page, and the world it freezes, until then
+	// (dialogue_ui.c:1000-1001). The engine's sound channel only renders the clip. Ending the stream when that
+	// channel was not playing made a line last no time at all with sound off -- and the world the dialogue holds
+	// ran on: tools/clickproof, 2026-12-05, the #348 examine's flag landed 20 tics before the original's and the
+	// Study's painting rolled ahead of it, so the original's ray met the painting where the port's met the key.
+	void PollVoice(int ticks)
 	{
 		speechAvailable = SoundSpeechAvailable();
-		if (St().g_voice_stream_state == 1 && !SoundVoicePlaying()) VoiceEnded();
+		const bool was = St().g_voice_stream_state == 1;
+		TickVoiceClock(ticks);
+		if (was && St().g_voice_stream_state != 1) SoundVoiceStop();   // the rendering ends with the stream
 	}
 };
 
@@ -1654,7 +1662,7 @@ void InterfaceTick(FLevelLocals *level)
 	player_t *player = level->GetConsolePlayer();
 	RunQueued(player);
 	// One tic is two of the original's 70 Hz frame ticks.
-	U.dialogue.PollVoice();
+	U.dialogue.PollVoice(2);
 	// While the popup is up the original's game loop does not run (the popup
 	// blocks inside update_inventory_screen): its own frames pump the voice
 	// and run render_text_ui (TickPopup).

@@ -46,8 +46,9 @@
 // (dialogue_ui.c:1000-1001; audio.c:1178). The sound itself is another
 // system. What this needs from it is a header (SpeechHeader), start / stop
 // (VoiceStarted / VoiceStopped) and "the clip ended" (VoiceEnded); the engine
-// side wires those to roth_sound's speech player. TickVoiceClock is a stand-in
-// driver for tests: it ends the clip after exactly its own length.
+// side wires those to roth_sound's speech player. TickVoiceClock is the driver's
+// end: it ends the clip after exactly its own length on the game's clock, which
+// the runtime uses whatever the sound device does (roth_interface.cpp PollVoice).
 //
 
 #include "roth_dbase100_interp.h"
@@ -257,7 +258,7 @@ public:
 	int32_t g_choice_interaction_mode = 0;      // 0x83acd
 	int32_t g_choice_line_count = 0;            // 0x83ac9
 	int32_t g_pending_choice_accept_index = 0;  // 0x81304
-	// The voice clock's remaining 70 Hz ticks (this port's; see TickVoiceClock).
+	// The voice clock's remaining 70 Hz ticks (the stream's end; see TickVoiceClock).
 	int32_t voiceClockTicks = 0;
 
 protected:
