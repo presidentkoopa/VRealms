@@ -48,10 +48,11 @@
 #include <algorithm>
 
 CVAR(Bool, roth_click_debug, false, 0)
-EXTERN_CVAR(Bool, roth_trigger_debug)
 
 namespace roth
 {
+
+EXTERN_CVAR(Bool, roth_trigger_debug)   // defined inside namespace roth (roth_runtime.cpp)
 
 namespace
 {
