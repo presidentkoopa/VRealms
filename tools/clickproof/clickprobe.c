@@ -115,7 +115,17 @@ static void on_frame(const struct roth_api_v1 *api)
 	(void)api;
 	if (RAM->u8(A_MODE) != 1) return;
 	g_frame++;
-	if (!g_have_t0) { g_t0 = RAM->u16(A_TICK); g_have_t0 = 1; }
+	if (!g_have_t0)
+	{
+		g_t0 = RAM->u16(A_TICK); g_have_t0 = 1;
+		/* the 512-entry sine table the view rotation reads (sincos_pair, renderer.c:1380: canon 0x72080) */
+		int mx = 0;
+		for (int i = 0; i < 512; i++) { int v = (int16_t)RAM->u16(0x72080 + 2 * i); if (v > mx) mx = v; }
+		fprintf(g_out, "SCALES w6 %u (+0x10 %u) w8 %u perspective %u\n", RAM->u32(0x85270 + 0xc), RAM->u32(0x85270 + 0x10),
+			RAM->u32(0x85270 + 0x14), RAM->u32(0x85288));
+		fprintf(g_out, "SINE peak %d, [0] %d [64] %d [128] %d\n", mx, (int16_t)RAM->u16(0x72080), (int16_t)RAM->u16(0x72080 + 128),
+			(int16_t)RAM->u16(0x72080 + 256));
+	}
 	g_now = (int)(uint16_t)(RAM->u16(A_TICK) - g_t0) / 2;
 	centre_mouse();
 	/* a scan holds the script: it takes a frame a cell, and it reads only (later steps run after it) */

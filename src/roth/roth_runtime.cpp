@@ -9656,6 +9656,23 @@ CCMD(roth_aim)
 				const DVector3 snapDir(snapYaw.Cos() * snapPitch.Cos(), snapYaw.Sin() * snapPitch.Cos(), -snapPitch.Sin());
 				Pick spk;
 				if (!picks(snapEye, snapDir, d.Length() + 256.0, spk)) continue;
+				// NOT ON AN EDGE. The port meets a picture in world space; the original rasterises it at 640x480 and
+				// rounds its edges to whole pixels (renderer.c 0x2a4d0, rwss_rotated_tail), so a ray that grazes an
+				// edge can fall either side in the two engines (tools/clickproof scan_proof, 2026-12-05: the
+				// differing cells are all at picture edges -- the original's cursor-pass rasterisation is not
+				// ported). A test pose is meant to test the click, not that rounding: the four neighbouring
+				// rays (one angle word, two pitch words either way) must meet the target too.
+				bool interior = true;
+				const int nb[4][2] = { { 1, 0 }, { -1, 0 }, { 0, 2 }, { 0, -2 } };
+				for (int q = 0; q < 4 && interior; q++)
+				{
+					const DAngle ny = DAngle::fromDeg(90.0 + (oa + nb[q][0] + 1e-7) * 360.0 / 512.0);
+					const DAngle np = DAngle::fromDeg(atan(-(ot + nb[q][1]) / 128.0) * 180.0 / M_PI);
+					const DVector3 nd(ny.Cos() * np.Cos(), ny.Sin() * np.Cos(), -np.Sin());
+					Pick npk;
+					interior = picks(snapEye, nd, d.Length() + 256.0, npk);
+				}
+				if (!interior) continue;
 				pmo->SetOrigin(DVector3(snapStand, fz), false);
 				pmo->Vel.Zero();
 				pmo->Angles.Yaw = snapYaw;
