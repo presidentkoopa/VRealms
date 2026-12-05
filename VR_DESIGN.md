@@ -1085,6 +1085,20 @@ Each step names what proves it.
 
 0. **The original's click, flat** (§17.1). *Proof:* the oracle and the port give the same chain trace for the five
    chapter-1 targets clicked by crosshair, with `roth_fire` gone from the proof configs.
+   - **Status (2026-12-05): proven.** `tools/clickproof/run.sh` on the owner's PC run of `click_proof.cfg` against
+     ROTH.C headless: 8 of 8 chains run through `run_command_chain` equal (Colt, Book, candles x3, landing x2, Key
+     i21), 9 of 9 state dumps equal (inventory, both hands, flags, through the Study door's flag 374), 11 of 11 click
+     poses equal. The dispatch itself: `tools/click_test`, 0 differences in 786432 / 129024 / 2000000 cases.
+     `restart_flat.cfg` and `click_proof.cfg` carry no `roth_fire`; `restart_flat.cfg`'s 12 click poses also equal
+     the original's, and card 2 (#299) does nothing on use in both.
+   - Faults found and fixed at the cause on the way: the pick met an object on an axis-aligned box (now its picture's
+     plane, on an opaque texel of the image's raw bytes); spoken lines lasted no time with sound off (now the clip's
+     length on the game's clock, as the original's driver drains it); the test pose was unrounded and checked with the
+     view still on the last pose.
+   - **Not done:** the original's cursor-pass rasterisation of objects (640x480, w6 310 / w8 355, edges rounded to
+     whole pixels: 0x2a4d0, `rwss_rotated_tail`). The port's world-space picture differs from it only at picture
+     edges -- `scan_proof.cfg`: 28, 5 and 24 of 441 cells for the easel, the Colt and a candle, all edge cells, with
+     rows equal texel for texel and columns within one. `roth_aim` keeps test poses off edges, and says why.
 1. **`roth_doors`** (§17.3), with the shade ramp fix (§17.2) alongside. *Proof:* the angle per tic matches the oracle
    within one step on doors 5, 6 and 11 (open, dwell 600, close, freeze, partner leaf).
 2. **Slice A, the hardest risk: the Study door by hand**, in the dark, with the lamp in hand.
