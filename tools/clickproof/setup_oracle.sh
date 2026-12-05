@@ -6,6 +6,7 @@
 #   tools/clickproof/setup_oracle.sh            build (or verify) the oracle, check the install, smoke-test it
 #
 # What it does, in order:
+#   (Do not move the built tree: the binary carries its SDL library's absolute path. Build where it will live.)
 #   1. the toolchain: gcc-multilib (32-bit), cmake, make, git, pkg-config (apt-get, only what is missing);
 #   2. the source: reference/ROTH.C at the commit THIS repo pins (git submodule), exported with `git archive`
 #      into $ORACLE (no stray files), its commit written to $ORACLE/PINNED -- run.sh refuses to compare against
@@ -49,7 +50,10 @@ git -C "$REPO" submodule update --init reference/ROTH.C >/dev/null
 PIN=$(git -C "$REPO" ls-tree HEAD reference/ROTH.C | awk '{print $3}')
 HAVE=$(git -C "$REPO/reference/ROTH.C" rev-parse HEAD)
 [ "$PIN" = "$HAVE" ] || die "reference/ROTH.C is checked out at $HAVE, the repo pins $PIN (git submodule update)"
-if [ -f "$ORACLE/PINNED" ] && [ "$(cat "$ORACLE/PINNED")" = "$PIN" ] && [ -x "$ORACLE/roth_c/roth" ]; then
+# Built means: from the pinned commit AND loadable where it stands (the binary's SDL path is absolute, so a moved
+# or half-deleted tree is rebuilt, never trusted).
+if [ -f "$ORACLE/PINNED" ] && [ "$(cat "$ORACLE/PINNED")" = "$PIN" ] && [ -x "$ORACLE/roth_c/roth" ] \
+   && ! ldd "$ORACLE/roth_c/roth" 2>&1 | grep -q 'not found'; then
 	say "oracle already built from ROTH.C $PIN"
 else
 	say "exporting ROTH.C $PIN into $ORACLE"
@@ -68,6 +72,7 @@ else
 	echo "$PIN" > "$ORACLE/PINNED"
 fi
 [ -x "$ORACLE/roth_c/roth" ] || die "no binary at $ORACLE/roth_c/roth"
+! ldd "$ORACLE/roth_c/roth" 2>&1 | grep -q 'not found' || die "the binary cannot load its libraries: $(ldd "$ORACLE/roth_c/roth" 2>&1 | grep 'not found')"
 [ -f "$ORACLE/sdk/include/roth_sdk.h" ] || die "no SDK at $ORACLE/sdk/include"
 
 # 5. the retail install: everything run.sh links

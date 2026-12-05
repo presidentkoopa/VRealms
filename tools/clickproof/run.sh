@@ -35,6 +35,9 @@ for f in "$INST"/ROTH/M/*; do ln -sf "$f" "$G/M/"; done
 sed -e 's/^SourcePath=.*/SourcePath=./I' -e 's/^DestinationPath=.*/DestinationPath=./I' "$INST/ROTH/CONFIG.INI" > "$G/CONFIG.INI"
 gcc -m32 -shared -fPIC -std=gnu11 -O1 -Wall -Wextra -I"$SDK" -o "$G/mods/clickprobe/plugin.so" "$HERE/clickprobe.c"
 python3 "$HERE/make_script.py" "$PORTLOG" "$WORK/script.txt"
+# Only this run's output may be compared: a stale original.log from an earlier run would pass a dead oracle.
+rm -f "$WORK/original.log" "$WORK/rothc.log"
+ldd "$ROTHC" 2>&1 | grep -q 'not found' && { echo "the oracle cannot load its libraries ($ROTHC): run tools/clickproof/setup_oracle.sh"; exit 3; }
 ( cd "$G" && CLICK_SCRIPT="$WORK/script.txt" CLICK_OUT="$WORK/original.log" timeout ${CLICK_TIMEOUT:-300} "$ROTHC" --game-dir . --headless > "$WORK/rothc.log" 2>&1 ) || true
 grep -q '^END$' "$WORK/original.log" || { echo "the original did not finish the script: $WORK/original.log, $WORK/rothc.log"; tail -5 "$WORK/rothc.log"; exit 1; }
 rc=0
