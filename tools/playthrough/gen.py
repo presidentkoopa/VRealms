@@ -51,6 +51,22 @@ class Visit:
         self.at("roth_xrpose grip off 1", hold)
         self.at("roth_xrpose grip off 0", after)
         self.rest()
+    # stand at a spot, point the off hand's straight index at an OBJECT, grip: for things on a wall (a lever, a mask)
+    def point_object(self, s, i, label, at, hold=12, after=30):
+        self.note(label)
+        self.stand(*at)
+        self.at("roth_xrpose point off -0.20 -0.20 -0.35 0 0 0 0 0 0 1")
+        for _ in range(3): self.at(f"roth_xrpose pointat off object {s} {i}")
+        self.at("roth_xrpose log")
+        self.at("roth_xrpose grip off 1", hold)
+        self.at("roth_xrpose grip off 0", after)
+        self.rest()
+    # the off hand's grip pressed n times: the original's click on a dialogue line (skip) while one is up
+    def clicks(self, n, label, gap=24):
+        self.note(label)
+        for _ in range(n):
+            self.at("roth_xrpose grip off 1", 6)
+            self.at("roth_xrpose grip off 0", gap)
     def walk(self, tics, label):
         self.note(label)
         self.at("+forward", tics)
@@ -100,8 +116,12 @@ def chapter1(v):
     v.inventory()
 
 def study_ch2(v):
-    for s, i, what in ((214, 0, "Statuette #58"), (216, 1, "Statuette #540"), (212, 0, "Statuette #23"), (318, 0, "Statuette #74"),
-                       (401, 0, "Mask #351"), (401, 1, "Mask #301"), (401, 2, "Mask #171"), (362, 3, "Sword #332"), (317, 0, "Shield #320")):
+    for s, i, what in ((214, 0, "Statuette #58"), (216, 1, "Statuette #540"), (212, 0, "Statuette #23"), (318, 0, "Statuette #74")):
+        v.use_object(s, i, f"ch2 Study: {what}")
+    # the masks hang on the wall: pointed at from the floor in front. Each one taken leaves the list, so index 0 three times.
+    for what in ("Mask #351", "Mask #301", "Mask #171"):
+        v.point_object(401, 0, f"ch2 Study: {what}", at=(0, -540, 256))
+    for s, i, what in ((362, 3, "Sword #332"), (317, 0, "Shield #320")):
         v.use_object(s, i, f"ch2 Study: {what}")
     v.inventory()
     v.use_point((-320, -480, 256), (-320, -576, 520), "ch2 Study: the bookcase (#353, face 1030)", after=80)
@@ -143,7 +163,7 @@ def mausoleum_2(v):
     v.note("ch2 MAUSO1EA: back from MAS4; the Key i22 selected")
     v.wait(20)
     v.select(22)
-    v.use_object(76, 0, "ch2 MAUSO1EA: the lock lever (#76, object 76/0), Key i22 selected", at=(1900, 8272, 384), after=20)
+    v.point_object(76, 0, "ch2 MAUSO1EA: the lock lever (#76, object 76/0), Key i22 selected", at=(1860, 8272, 384), after=20)
     v.note("ch2 MAUSO1EA: s193 opens (108 tics)")
     v.wait(130)
     v.shot("mea_lock_lever")
@@ -199,6 +219,8 @@ def aelf(v):
     v.wait(80)
     v.at("roth_ui_dump", 3)
     v.shot("aelf_trap")
+    v.clicks(8, "ch2 AELF: the trap's dialogue clicked through")
+    v.at("roth_ui_dump", 3)
     v.note("ch2 AELF: the Shrive selected")
     v.select(14)
     v.use_point((-224, 11760, 0), (-224, 11844, -1500), "ch2 AELF: Aelf's door (#80), the Shrive selected", after=100)
@@ -209,6 +231,8 @@ def aelf(v):
     v.wait(100)
     v.at("roth_ui_dump", 3)
     v.shot("aelf_aelf")
+    v.clicks(8, "ch2 AELF: Aelf's dialogue clicked through")
+    v.at("roth_ui_dump", 3)
     v.note("ch2 AELF: placed on #17's sector (s459): MAUSO1EA")
     v.stand(1504, 9712, 0)
     v.wait(40)
@@ -228,9 +252,14 @@ def mas3_up(v):
 def study_card3(v):
     v.note("ch2 STUDY1: back on the stair")
     v.wait(20)
-    v.use_point((-306, -760, 0), (-306, -640, 520), "ch2 STUDY1: the bookcase from the stair side (#75): card 3", after=80)
+    v.use_point((-306, -760, 0), (-306, -640, 520), "ch2 STUDY1: the bookcase leaf, left open on the way down: this use closes it", after=120)
+    v.use_point((-306, -760, 0), (-306, -640, 520), "ch2 STUDY1: the bookcase from the stair side (#75), flag 82 set: card 3", after=80)
     v.at("roth_ui_dump", 3)
     v.shot("card3")
+    v.clicks(8, "ch2 STUDY1: card 3's dialogue clicked through")
+    v.wait(60)
+    v.at("roth_ui_dump", 3)
+    v.shot("card3_after")
     v.inventory()
     v.quit()
 
