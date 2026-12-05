@@ -143,6 +143,9 @@ struct Metadata
 	uint16_t moveSpeed, playerHeight, maxClimb, minFit;
 	uint16_t shadeLevel;
 	int16_t  candleGlow;
+	// tintFlag (+0x16): non-zero sends LANTERN sectors (sector +0x0a bit 1) to the pack's second shade ramp (table
+	// +0x2000) instead of the first (map_load.c:213-222 -> renderer.c:9190-9197). Zero in all 44 retail maps
+	// (census 2026-12-05), so the original always draws them from the first ramp, as the port's shader does.
 	uint16_t lightAmbience, tintFlag, skyTexture, unk;
 
 	// The original doubles these at load (handoff 2.1). Sizing the player from

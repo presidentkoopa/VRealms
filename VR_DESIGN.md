@@ -698,8 +698,9 @@ What goes in:
 The 1996 colours stay. The light comes from where the lamp is. Recommended over full true-colour lighting, which
 looks like every GZDoom mod. Decided: palette-lit.
 
-**Bug, base port:** the original uses the second ramp in dark sectors only when map metadata +0x16 is non-zero
-(map_load.c:213-222). The port reads that word as `tintFlag` (`roth_raw.cpp:294`) and never uses it.
+**Not a bug on retail data (census 2026-12-05):** the original draws lantern sectors (sector +0x0a bit 1) from the
+pack's second ramp only when map metadata +0x16 is non-zero (map_load.c:213-222, renderer.c:9190-9197). That word is
+0 in all 44 retail maps, so the original always uses the first ramp there, which is what the port does.
 
 ### 10.3 The lamp
 - **A hurricane lamp: an omnidirectional flame, not a cone.** Three cheap things make it read as a lamp:
@@ -1069,8 +1070,8 @@ These are 1:1 bugs or leftovers. They are fixed at the cause, before anything is
      and remove `roth_fire` from the proof configs.
    - `ActivateObject` also admits a deviation (:8113-8116): an object bound only to an examine record does nothing on
      use, where the original's type-4 path gives it.
-2. **The second shade ramp is never selected** (`tintFlag`, §10.2). Fix: census the 44 maps' +0x16, then select the
-   ramp as map_load.c does, and prove it with an oracle frame.
+2. **The second shade ramp is never selected** (`tintFlag`, §10.2). **Closed 2026-12-05 by census:** +0x16 is 0 in
+   all 44 retail maps, so the original never selects it either; the port matches. Nothing to build.
 3. **The door belongs to Hexen's thinker,** with unsaved flags and without the original's freeze, removal and dwell
    rules (§8.8). Fix: `roth_doors`.
 4. **VR leftovers in the core:** `Inventory::SetWorn`, read by `Query` and `FindOrAutoselect`
