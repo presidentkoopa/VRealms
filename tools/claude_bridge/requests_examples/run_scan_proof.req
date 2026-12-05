@@ -1,0 +1,3 @@
+run
+-Exec tools/claude_bridge/cfg/scan_proof.cfg
+-TimeoutSec 120

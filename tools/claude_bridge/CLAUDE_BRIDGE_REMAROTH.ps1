@@ -22,7 +22,7 @@
 #                     max 900) | -Config RelWithDebInfo|Debug|Release | -Foreground | -Minimized
 #              The game is killed at the timeout if it has not quit by itself. Returns the engine log
 #              tail. Starts minimised unless -Foreground: a minimised window keeps ticking but does not
-#              present, so screenshots need -Foreground (docs/handoffs/HANDOFF_SESSION_2026-10-09.md section 9).
+#              present, so screenshots need -Foreground (HANDOFF_SESSION_2026-10-09.md section 9).
 #   git        git in this repo.
 #              verbs: status diff log show branch switch checkout add commit rev-parse ls-files fetch pull stash
 #              pull is allowed only as "pull --ff-only". refused: push, reset, clean, rm, rebase, merge;

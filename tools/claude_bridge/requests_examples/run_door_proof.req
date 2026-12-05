@@ -1,0 +1,3 @@
+run
+-Exec tools/claude_bridge/cfg/door_proof.cfg
+-TimeoutSec 300
