@@ -35,6 +35,7 @@ public:
 	void SetLevelMesh(hwrenderer::LevelMesh* mesh);
 
 	VulkanAccelerationStructure* GetAccelStruct() { return tlAccelStruct.get(); }
+	VkDeviceSize ScratchAlignment() const;
 
 private:
 	void Reset();

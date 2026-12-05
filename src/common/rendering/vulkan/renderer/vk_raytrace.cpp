@@ -26,6 +26,11 @@
 #include "vulkan/system/vk_commandbuffer.h"
 #include "hw_levelmesh.h"
 #include "printf.h"
+#include "c_cvars.h"
+
+// TEST SWITCH, not saved: 0 builds the acceleration structures with the scratch buffers wherever the allocator puts them, as
+// before 2026-12-04, to reproduce the device loss beside the fix in one binary. Read at each rebuild (a level change).
+CVAR(Bool, vk_raytrace_scratchalign, true, 0)
 
 int RS_RaytraceDiagFrames = 0;	// DIAGNOSTIC: frames left in which the Vulkan order of events is printed (set by a rebuild)
 
@@ -49,6 +54,16 @@ VkRaytrace::VkRaytrace(VulkanRenderDevice* fb) : fb(fb)
 	SetLevelMesh(nullptr);
 }
 
+// The driver's alignment for an acceleration structure build's scratch address; never less than 256, which also covers a
+// driver that reports nothing (the properties are only filled while the extension is there).
+VkDeviceSize VkRaytrace::ScratchAlignment() const
+{
+	if (!vk_raytrace_scratchalign)
+		return 0;	// BufferBuilder: no alignment asked for
+	const VkDeviceSize reported = fb->device->PhysicalDevice.Properties.AccelerationStructure.minAccelerationStructureScratchOffsetAlignment;
+	return reported > 256 ? reported : 256;
+}
+
 void VkRaytrace::SetLevelMesh(hwrenderer::LevelMesh* mesh)
 {
 	if (!mesh)
@@ -64,8 +79,16 @@ void VkRaytrace::SetLevelMesh(hwrenderer::LevelMesh* mesh)
 		}
 		RS_RaytraceDiagFrames = 3;
 		// DIAGNOSTIC (REMAROTH 2026-12-04, the device loss after level changes): one line per rebuild.
-		Printf("VkRaytrace: level mesh %p -> rebuilt, %u vertices, %u indices%s\n", (void*)mesh, (unsigned)mesh->MeshVertices.Size(),
+		Printf("VkRaytrace: level mesh %p -> rebuilt, %u vertices, %u indices%s", (void*)mesh, (unsigned)mesh->MeshVertices.Size(),
 			(unsigned)mesh->MeshElements.Size(), mesh == &NullMesh ? " (the null mesh)" : "");
+		if (blScratchBuffer && tlScratchBuffer)
+		{
+			const unsigned long long want = fb->device->PhysicalDevice.Properties.AccelerationStructure.minAccelerationStructureScratchOffsetAlignment;
+			const unsigned long long bl = blScratchBuffer->GetDeviceAddress(), tl = tlScratchBuffer->GetDeviceAddress();
+			Printf("; scratch addresses %llx and %llx, the driver asks for multiples of %llu: %s", bl, tl, want,
+				want != 0 && (bl % want != 0 || tl % want != 0) ? "NOT ALIGNED" : "aligned");
+		}
+		Printf("\n");
 	}
 }
 
@@ -186,6 +209,10 @@ void VkRaytrace::CreateBottomLevelAccelerationStructure()
 	blScratchBuffer = BufferBuilder()
 		.Usage(VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT)
 		.Size(sizeInfo.buildScratchSize)
+		// REMAROTH 2026-12-04: the scratch ADDRESS must be a multiple of the driver's
+		// minAccelerationStructureScratchOffsetAlignment (VUID-vkCmdBuildAccelerationStructuresKHR-pInfos-03710). Without
+		// it the allocator's offset decided, build by build, whether the structure came out sound -- see SetLevelMesh.
+		.MinAlignment(ScratchAlignment())
 		.DebugName("blScratchBuffer")
 		.Create(fb->device.get());
 
@@ -270,6 +297,7 @@ void VkRaytrace::CreateTopLevelAccelerationStructure()
 	tlScratchBuffer = BufferBuilder()
 		.Usage(VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT)
 		.Size(sizeInfo.buildScratchSize)
+		.MinAlignment(ScratchAlignment())
 		.DebugName("tlScratchBuffer")
 		.Create(fb->device.get());
 
