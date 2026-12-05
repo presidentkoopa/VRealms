@@ -143,7 +143,7 @@ def mausoleum_2(v):
     v.note("ch2 MAUSO1EA: back from MAS4; the Key i22 selected")
     v.wait(20)
     v.select(22)
-    v.use_point((1880, 8272, 384), (1968, 8272, -1710), "ch2 MAUSO1EA: the lock lever (#76, object 76/0), Key i22 selected", after=20)
+    v.use_object(76, 0, "ch2 MAUSO1EA: the lock lever (#76, object 76/0), Key i22 selected", at=(1900, 8272, 384), after=20)
     v.note("ch2 MAUSO1EA: s193 opens (108 tics)")
     v.wait(130)
     v.shot("mea_lock_lever")
