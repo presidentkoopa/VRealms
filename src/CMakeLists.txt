@@ -1029,6 +1029,7 @@ set (PCH_SOURCES
 	# the running original) and its binding to the engine's Realms player.
 	roth/roth_playermove.cpp
 	roth/roth_playermove_engine.cpp
+	roth/roth_doors.cpp
 	# Realms' own sound. roth_sfx reads the retail containers and holds the
 	# rules (engine-free; tools/roth_sound compiles it too); roth_sound plays
 	# them through the engine's sound system and music player.
