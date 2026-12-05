@@ -9373,18 +9373,21 @@ CCMD(roth_aim)
 			const double a = away0 + ((k & 1) ? -1 : 1) * ((k + 1) / 2) * (M_PI / 6.0);
 			const DVector2 stand = target.XY() + DVector2(cos(a), sin(a)) * dist;
 			sector_t *ss = g.level->PointInSector(stand);
-			if (ss == nullptr) continue;
+			// A Realms sector only (not the void, not a door leaf's annulus), with room to stand.
+			if (ss == nullptr || ss->sectornum < 0 || ss->sectornum >= (int)g.map.sectors.size()) continue;
 			const double fz = ss->floorplane.ZatPoint(stand), cz = ss->ceilingplane.ZatPoint(stand);
 			if (cz - fz < pmo->Height) continue;
 			const DVector3 eye(stand, fz + pmo->player->viewheight);
 			const DVector3 d = target - eye;
+			if (fabs(atan2(d.Z, d.XY().Length())) > M_PI / 3.0) continue;   // a view a player can take (pitch within 60)
 			const DVector3 dir = d.Unit();
 			Pick pk;
 			if (!PickFrom(pmo, eye, dir, d.Length() + 64.0, pk)) continue;
 			bool hit = false;
+			ResolvedPick rp;
+			const bool resolved = ResolvePick(pk, rp);
 			if (wantActor != nullptr) hit = pk.kind == Pick::Prop && pk.actor == wantActor;
-			else if (wantSide >= 0) hit = (pk.kind == Pick::WallFace || pk.kind == Pick::DoorLeaf) && (SideIndex(pk.line, pk.side) == wantSide
-				|| (pk.kind == Pick::DoorLeaf && PickRecordType(pk) == 3));
+			else if (wantSide >= 0) hit = resolved && rp.type == 3 && rp.sideIdx == wantSide;   // a shut leaf is its room face
 			else if (wantSector != nullptr) hit = pk.kind == Pick::Flat && pk.sector == wantSector;
 			if (!hit) continue;
 			pmo->SetOrigin(DVector3(stand, fz), false);

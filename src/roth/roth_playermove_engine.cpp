@@ -224,7 +224,19 @@ void Resync(AActor *mo)
 	ToOriginal(si, mo->X(), mo->Y(), ox, oy);
 	const int16_t ix = W16((int)floor(ox)), iy = W16((int)floor(oy)), iz = W16((int)floor(mo->Z()));
 	const uint16_t hint = (si >= 0 && si < pm.SectorCount()) ? pm.SectorOffset(si) : 0;
-	pm.sector = pm.Locate(ix, iy, iz, hint);
+	const uint16_t found = pm.Locate(ix, iy, iz, hint);
+	// THE ORIGINAL'S PLAYER IS ALWAYS IN A SECTOR. A pawn put where its own sector search finds none (a
+	// test pose in the void, a door's annulus) cannot be taken: the original's movement then runs on
+	// sector 0's offset, which crashed the first click proof run. Keep the last place the original
+	// held instead, and say so.
+	if (found == 0 && g_move.synced)
+	{
+		Printf("[roth_move] REFUSED: the pawn was put at x=%d y=%d z=%d, in no sector the original finds; kept at the last place\n", ix, iy, iz);
+		mo->SetOrigin(g_move.lastPos, false);
+		mo->Vel.Zero();
+		return;
+	}
+	pm.sector = found;
 	pm.sectorCache = pm.sector;
 	pm.x = (uint32_t)(int32_t)lround(ox * 65536.);
 	pm.y = (uint32_t)(int32_t)lround(oy * 65536.);
