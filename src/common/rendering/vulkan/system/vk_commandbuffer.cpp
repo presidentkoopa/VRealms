@@ -419,15 +419,8 @@ void VkCommandBufferManager::FlushCommands(bool finish, bool lastsubmit, bool up
 	}
 }
 
-extern int RS_RaytraceDiagFrames;
-
 void VkCommandBufferManager::WaitForCommands(bool finish, bool uploadOnly, bool acquireImageForPresent)
 {
-	if (RS_RaytraceDiagFrames > 0 && !mIsUploadOnly)
-	{
-		Printf("  diag: WaitForCommands(finish %d, uploadOnly %d), submits so far %d\n", (int)finish, (int)uploadOnly, mNextSubmit);
-		if (finish) RS_RaytraceDiagFrames--;
-	}
 	if (finish)
 	{
 		Finish.Reset();
@@ -502,13 +495,13 @@ void VkCommandBufferManager::WaitForCommands(bool finish, bool uploadOnly, bool 
 
 	DeleteFrameObjects(uploadOnly);
 
-	// REMAROTH 2026-12-04 -- THE DEVICE LOSS AFTER A LEVEL CHANGE ("invalid READ", effect lights taking ray-traced
-	// shadow rows). A wait in the middle of a frame has just destroyed everything on the draw delete list. On the first
-	// frame of a new level that list holds the old level's acceleration structure (VkRaytrace::Reset, from SetLevelMesh),
-	// while the fixed descriptor set written at BeginFrame still names it; the frame's remaining draws then traced rays
-	// into freed memory. Seen on the owner's PC: MAUSO1EA <-> MAS4 by script lost the device at the 9th map start, every
-	// run, at the same address; r_effectlights_walls 0 (no ray queries) ran 25 with none. The set is written again from
-	// what exists now, so every bind after this point (VkRenderState fetches it at each bind) names live objects.
+	// REMAROTH 2026-12-04. REASONING ONLY -- this was NOT the device loss after level changes (that was the scratch
+	// alignment, vk_raytrace.cpp); it was found on the way and no run has failed without it. A wait in the middle of a
+	// frame has just destroyed everything on the draw delete list. After a level change that list can hold the old
+	// level's acceleration structure (VkRaytrace::Reset, from SetLevelMesh), while the fixed descriptor set written at
+	// BeginFrame still names it; so does a save picture rendered before the next BeginFrame (WriteSavePic waits first).
+	// The set is written again from what exists now, so every bind after this point (VkRenderState fetches it at each
+	// bind) names live objects.
 	if (!finish && !uploadOnly && fb->GetDescriptorSetManager() != nullptr)
 		fb->GetDescriptorSetManager()->RefreshFixedSetAfterWait();
 	mNextSubmit = 0;

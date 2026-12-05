@@ -32,8 +32,6 @@
 // before 2026-12-04, to reproduce the device loss beside the fix in one binary. Read at each rebuild (a level change).
 CVAR(Bool, vk_raytrace_scratchalign, true, 0)
 
-int RS_RaytraceDiagFrames = 0;	// DIAGNOSTIC: frames left in which the Vulkan order of events is printed (set by a rebuild)
-
 VkRaytrace::VkRaytrace(VulkanRenderDevice* fb) : fb(fb)
 {
 	NullMesh.MeshVertices.Push({ -1.0f, -1.0f, -1.0f });
@@ -77,8 +75,8 @@ void VkRaytrace::SetLevelMesh(hwrenderer::LevelMesh* mesh)
 		{
 			CreateVulkanObjects();
 		}
-		RS_RaytraceDiagFrames = 3;
-		// DIAGNOSTIC (REMAROTH 2026-12-04, the device loss after level changes): one line per rebuild.
+		// One line per rebuild (a level change), with the two scratch addresses against the driver's number: the evidence
+		// line of the 2026-12-04 fix above (ScratchAlignment), cheap enough to keep.
 		Printf("VkRaytrace: level mesh %p -> rebuilt, %u vertices, %u indices%s", (void*)mesh, (unsigned)mesh->MeshVertices.Size(),
 			(unsigned)mesh->MeshElements.Size(), mesh == &NullMesh ? " (the null mesh)" : "");
 		if (blScratchBuffer && tlScratchBuffer)
@@ -209,9 +207,15 @@ void VkRaytrace::CreateBottomLevelAccelerationStructure()
 	blScratchBuffer = BufferBuilder()
 		.Usage(VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT)
 		.Size(sizeInfo.buildScratchSize)
-		// REMAROTH 2026-12-04: the scratch ADDRESS must be a multiple of the driver's
-		// minAccelerationStructureScratchOffsetAlignment (VUID-vkCmdBuildAccelerationStructuresKHR-pInfos-03710). Without
-		// it the allocator's offset decided, build by build, whether the structure came out sound -- see SetLevelMesh.
+		// REMAROTH 2026-12-04 -- THE DEVICE LOSS AFTER A LEVEL CHANGE ("invalid READ" at a wild address, one change in
+		// about five, only with ray-traced light shadows and something tracing: in the Realms the Lamp's effect light).
+		// The scratch ADDRESS of a build must be a multiple of the driver's minAccelerationStructureScratchOffsetAlignment
+		// (VUID-vkCmdBuildAccelerationStructuresKHR-pInfos-03710; 128 on the owner's RTX 3080 Ti). These two buffers were
+		// allocated with no alignment, so the allocator's offset decided, build by build, whether the structure came out
+		// sound; a bad one lost the device in the first frame that traced it. Proven on the owner's PC in one binary
+		// (bridge fb103 / fb104, MAUSO1EA <-> MAS4 by script): vk_raytrace_scratchalign 0 -> the top-level scratch at
+		// ...a4fc4e0, "NOT ALIGNED" three times, device lost at the 5th map start; aligned -> 36 rebuilds, 35 map starts,
+		// none lost.
 		.MinAlignment(ScratchAlignment())
 		.DebugName("blScratchBuffer")
 		.Create(fb->device.get());
