@@ -7,7 +7,7 @@
 // ClassifyPick says which port function answers each). The original calls them
 // lazily, on some paths only; being read-only, answering all of them up front
 // gives the same result, which is what lets this be a pure function -- and what
-// lets tools/vrpick_test compile it beside the ORIGINAL'S OWN TEXT of the
+// lets tools/click_test compile it beside the ORIGINAL'S OWN TEXT of the
 // function, cut out of input.c, and compare them on every combination.
 //
 // The depth bands are passed in. The original's are 0x258 / 0x7d0 / 0x1388 on

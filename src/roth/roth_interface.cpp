@@ -1179,7 +1179,7 @@ int MenuHit(const Ray &r, const Element *e)
 	return U.boxes[0].LoopHit(px, py);
 }
 
-bool Press(player_t *player, int forcedButton)
+bool Press(player_t *player, int forcedButton, bool modalOnly)
 {
 	if (!U.attached || player == nullptr) return false;
 	Ray rays[2];
@@ -1229,7 +1229,13 @@ bool Press(player_t *player, int forcedButton)
 		// The main hand (or the view) is the primary button, the off hand the
 		// secondary: the original needs both on the inventory.
 		const int button = forcedButton ? forcedButton : (i == 0 ? InventoryScreen::PRIMARY : InventoryScreen::SECONDARY);
-		if (e->kind == E_DLGPANEL) return ClickDialogue(&rays[i], e);
+		if (e->kind == E_DLGPANEL)
+		{
+			// The choice panel is the dialogue's: in the game frame its click is the frame's own
+			// (dialogue_voice_force_end at the pointer, InterfaceDialogueForceEnd).
+			if (modalOnly) return false;
+			return ClickDialogue(&rays[i], e);
+		}
 		if (e->kind == E_INVPANEL)
 		{
 			int px = 0, py = 0;
@@ -1240,6 +1246,7 @@ bool Press(player_t *player, int forcedButton)
 		return true;
 	}
 	if (menuUp) return true;                    // a press beside the box does nothing, and goes no further
+	if (modalOnly) return false;                // the game frame's click from here (roth_click.cpp)
 	if (ClickDialogue(nullptr, nullptr)) return true;
 	return ClickNothing();
 }
@@ -1671,10 +1678,48 @@ void InterfaceTick(FLevelLocals *level)
 	UpdatePictureBillboards();
 }
 
-bool InterfaceUse(player_t *player)
+bool InterfaceClickModal(player_t *player, int button)
 {
 	if (!U.attached) return false;
-	return Press(player, 0);
+	return Press(player, button, true);
+}
+
+bool InterfaceDialogueGate(int32_t &busy, int32_t &freezeGate, int32_t &queueCount)
+{
+	busy = freezeGate = queueCount = 0;
+	if (!U.attached || U.core == nullptr) return false;
+	const Dbase100InterpState &s = U.core->Interp().State();
+	busy = s.g_dialogue_busy_flag;
+	freezeGate = s.g_move_freeze_gate;
+	queueCount = s.g_dialogue_action_queue_count;
+	return true;
+}
+
+// Where the pointer is on the choice panel (pos, row; ChoicePointer), or (0, -1) off it.
+static void ChoicePointerOf(player_t *player, int &pos, int &row)
+{
+	pos = 0; row = -1;
+	Ray rays[2];
+	int n = 0;
+	if (!PointerRays(player, rays, n) || n < 1) return;
+	ChoicePointer(rays[0], HitElement(rays[0]), pos, row);
+}
+
+int32_t InterfaceChoiceHighlight(player_t *player)
+{
+	if (!U.attached) return 0;
+	int pos = 0, row = -1;
+	ChoicePointerOf(player, pos, row);
+	return (int32_t)U.dialogue.UpdateChoiceHighlight(pos, row);
+}
+
+void InterfaceDialogueForceEnd(player_t *player)
+{
+	if (!U.attached) return;
+	int pos = 0, row = -1;
+	ChoicePointerOf(player, pos, row);
+	U.dialogue.PointerClick(pos, row);
+	if (row >= 0) Printf("[roth_ui] choice %d picked\n", row);
 }
 
 const char *InterfacePointerOwner()
@@ -1690,74 +1735,44 @@ const char *InterfacePointerOwner()
 bool InterfacePointerBusy() { return InterfacePointerOwner() != nullptr; }
 
 
-bool InterfaceObjectAction(AActor *mo, int rothSector, int rothIndex, bool use)
-{
-	if (!U.attached || U.db == nullptr || U.core == nullptr || mo == nullptr) return false;
-	// The object record itself (16 bytes: x, y, render word, rotation,
-	// flags, light, +9, z, ...).
-	Object o;
-	if (!RuntimeObjectRecord(rothSector, rothIndex, o)) return false;
-	const uint16_t renderId = (uint16_t)(o.textureIndex | (o.textureSource << 8));
-	if (!use)
-	{
-		// examine_object_under_cursor, input.c:995-1012: OnInspect, mode 1.
-		const DbTriggerBlock *blk = nullptr;
-		if (FindInspectByRenderId(*U.db, renderId, &blk) == 0 || blk == nullptr) return false;
-		U.core->Interp().EvalDialogueRecordConditionWithCleanup(blk->offset, 1);
-		return true;
-	}
-	// activate_targeted_object's type-4 branch, input.c:1034-1086.
-	const uint8_t b9 = o.renderType;                         // def + 9
-	if (b9 & 0x12) return false;                             // :1037
-	if (b9 & 1) return false;                                // keyed: a command object, the runtime's
-	if (U.core->Items().PickupLockArmed()) return false;     // :1055, an item is still flying
-	if (b9 & 0x10) return false;                             // :1056
-	GiveContext ctx;
-	ctx.x = o.x; ctx.y = o.y; ctx.id = renderId; ctx.flags7 = o.flags; ctx.z = o.z;
-	U.pendingFlyFrom = mo->Pos() + DVector3(0, 0, mo->Height / 2);
-	U.havePendingFly = true;
-	// The picture the object is drawn with, for the fly-in when its render id names no logic sprite (presentation).
-	U.pendingFlyTex = mo->picnum;
-	if (!U.pendingFlyTex.isValid() && mo->sprite >= 0 && mo->sprite < (int)sprites.Size() && sprites[mo->sprite].numframes > 0)
-		U.pendingFlyTex = SpriteFrames[sprites[mo->sprite].spriteframes + (mo->frame < sprites[mo->sprite].numframes ? mo->frame : 0)].Texture[0];
-	const int32_t r = U.core->Items().GiveItemByRenderId(*U.db, renderId, &ctx, U.core->InvSink());   // :1077
-	U.havePendingFly = false;
-	U.pendingFlyTex = FNullTextureID();
-	if (r == 0) return false;                                // not an item: nothing happens (:1078)
-	Printf("[roth_ui] picked up item %d (%s)\n", (int)r, U.dialogue.LineText(U.db->Item(r) ? U.db->Item(r)->name : 0, 0x61).c_str());
-	mo->Destroy();                                           // destroy_dynamic_entity, :1085
-	return true;
-}
-
-// WOULD THE ORIGINAL'S PICKUP TAKE THIS OBJECT NOW? InterfaceObjectAction's use branch above, read only:
-// activate_targeted_object's type-4 refusals (input.c:1037, 1056; +9 bits 0x12, 0x01, 0x10) and
-// give_item_by_dbase_id's choice of item (roth_inventory.cpp GiveItemByRenderId, inventory.c:348-362: a render
-// id of at least 0x200, an item record wearing it, not marked unpickable, not an INFO entry). What it leaves
-// out is what can only be known by trying -- the pickup lock while an item still flies (:1055) and GiveItem's
-// own answer -- so the hands' pickup still goes through the original's use (roth_vrpick.cpp PickupGrip -> DoUse) and
-// can be refused there.
-bool InterfaceObjectTakeable(int rothSector, int rothIndex)
+bool InterfaceObjectInspect(int rothSector, int rothIndex)
 {
 	if (!U.attached || U.db == nullptr || U.core == nullptr) return false;
 	Object o;
 	if (!RuntimeObjectRecord(rothSector, rothIndex, o)) return false;
-	const uint8_t b9 = o.renderType;
-	if (b9 & 0x12) return false;
-	if (b9 & 1) return false;
-	if (b9 & 0x10) return false;
-	const int32_t renderId = (int32_t)(uint16_t)(o.textureIndex | (o.textureSource << 8));
-	if (renderId < 0x200) return false;
-	const int n = U.db->ItemCount();
-	for (int i = 0; i < n; i++)
-	{
-		const DbItem *rec = U.db->Item(i + 1);
-		if (rec == nullptr) continue;
-		if ((int32_t)(int16_t)rec->renderId != renderId) continue;
-		if (rec->flags & DBI_NOT_PICKABLE) continue;
-		if (rec->Category() == DB_CATEGORY_INFO) continue;
-		return true;
-	}
-	return false;
+	const uint16_t renderId = (uint16_t)(o.textureIndex | (o.textureSource << 8));
+	// examine_object_under_cursor, input.c:995-1012: OnInspect, mode 1.
+	const DbTriggerBlock *blk = nullptr;
+	if (FindInspectByRenderId(*U.db, renderId, &blk) == 0 || blk == nullptr) return false;
+	U.core->Interp().EvalDialogueRecordConditionWithCleanup(blk->offset, 1);
+	return true;
+}
+
+int32_t InterfaceGiveObjectItem(AActor *mo, int rothSector, int rothIndex)
+{
+	if (!U.attached || U.db == nullptr || U.core == nullptr || mo == nullptr) return 0;
+	Object o;
+	if (!RuntimeObjectRecord(rothSector, rothIndex, o)) return 0;
+	const uint16_t renderId = (uint16_t)(o.textureIndex | (o.textureSource << 8));
+	GiveContext ctx;
+	ctx.x = o.x; ctx.y = o.y; ctx.id = renderId; ctx.flags7 = o.flags; ctx.z = o.z;
+	// The fly to the pack starts where the object stands (presentation, roth_interface TickFly).
+	U.pendingFlyFrom = mo->Pos() + DVector3(0, 0, mo->Height / 2);
+	U.havePendingFly = true;
+	U.pendingFlyTex = mo->picnum;
+	if (!U.pendingFlyTex.isValid() && mo->sprite >= 0 && mo->sprite < (int)sprites.Size() && sprites[mo->sprite].numframes > 0)
+		U.pendingFlyTex = SpriteFrames[sprites[mo->sprite].spriteframes + (mo->frame < sprites[mo->sprite].numframes ? mo->frame : 0)].Texture[0];
+	const int32_t r = U.core->Items().GiveItemByRenderId(*U.db, renderId, &ctx, U.core->InvSink());   // input.c:1077
+	U.havePendingFly = false;
+	U.pendingFlyTex = FNullTextureID();
+	if (r != 0)
+		Printf("[roth_ui] picked up item %d (%s)\n", (int)r, U.dialogue.LineText(U.db->Item(r) ? U.db->Item(r)->name : 0, 0x61).c_str());
+	return r;
+}
+
+bool InterfacePickupLockLive()
+{
+	return U.attached && U.core != nullptr && U.core->Items().PickupLockArmed();
 }
 
 int InterfaceFlyCount() { return U.fly.count; }
@@ -1786,7 +1801,7 @@ static void KeyVerb(player_t *player, const std::string &verb, int arg)
 	DialogueUi &d = U.dialogue;
 	if (verb == "primary" || verb == "secondary")
 	{
-		Press(player, verb == "primary" ? InventoryScreen::PRIMARY : InventoryScreen::SECONDARY);
+		Press(player, verb == "primary" ? InventoryScreen::PRIMARY : InventoryScreen::SECONDARY, false);
 		return;
 	}
 	if (U.menus != nullptr && U.menus->IsOpen())

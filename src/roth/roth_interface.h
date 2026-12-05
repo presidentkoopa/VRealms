@@ -82,9 +82,22 @@ void InterfaceTick(FLevelLocals *level);
 // The level is going away: its billboards go with it.
 void InterfaceEndLevel();
 
-// A use press (P_UseLines, before anything else looks at it). True when the
-// press belonged to a panel or to the dialogue and must go no further.
-bool InterfaceUse(player_t *player);
+// A click (roth_click.cpp, before the game frame's own click). True when it belonged to a mode the
+// original runs instead of run_gameplay_frame -- a message box, the inspect popup, the inventory
+// screen -- or to a panel element under the pointer, and must go no further. `button` is
+// InventoryScreen::PRIMARY or SECONDARY. The dialogue's own click is the frame's (game_core.c:601-625):
+// InterfaceDialogueForceEnd.
+bool InterfaceClickModal(player_t *player, int button);
+
+// run_gameplay_frame's dialogue gate, read: g_dialogue_busy_flag, g_move_freeze_gate,
+// g_dialogue_action_queue_count. False when no game core is attached.
+bool InterfaceDialogueGate(int32_t &busy, int32_t &freezeGate, int32_t &queueCount);
+// update_dialogue_choice_highlight at the pointer (dialogue_ui.c:237-266), as the frame calls it with
+// no button down (game_core.c:556-567).
+int32_t InterfaceChoiceHighlight(player_t *player);
+// dialogue_voice_force_end at the pointer (audio.c:1336-1349), as the frame calls it on a click while
+// the dialogue owns the pointer (game_core.c:601-625).
+void InterfaceDialogueForceEnd(player_t *player);
 
 // True while a panel owns the pointer -- a menu box, the inspect popup, the
 // inventory screen, or the dialogue waiting on a click or a choice -- as the
@@ -101,14 +114,14 @@ const char *InterfacePointerOwner();
 class RealmsMenus;
 void InterfaceSetMenus(RealmsMenus *menus);
 
-// An object the player used or examined that carries no command chain: the
-// original's world pickup (activate_targeted_object, input.c:1034-1086) and
-// right-click examine (examine_object_under_cursor, input.c:982-1014).
-// `use` false is the examine. True when it acted. Destroys `mo` on a pickup.
-bool InterfaceObjectAction(AActor *mo, int rothSector, int rothIndex, bool use);
-// Would that pickup take this object now, as far as can be known without trying (its use branch's refusals
-// and give_item_by_dbase_id's choice of item; not the flying-item lock nor GiveItem's own answer)? Read only.
-bool InterfaceObjectTakeable(int rothSector, int rothIndex);
+// examine_object_under_cursor's type-4 tail (input.c:995-1013): the object's OnInspect block,
+// evaluated with flag 1. True when it has one (the click then answers -1).
+bool InterfaceObjectInspect(int rothSector, int rothIndex);
+// give_item_by_dbase_id(word[def+4], def) for a clicked object (input.c:1077): the slot given, 0
+// for none. Sets up the fly to the pack from the object's place (presentation) around the give.
+int32_t InterfaceGiveObjectItem(AActor *mo, int rothSector, int rothIndex);
+// g_item_pickup_flags & 1 (input.c:1055).
+bool InterfacePickupLockLive();
 // Fly-ins started so far (a use compares it before and after).
 int InterfaceFlyCount();
 

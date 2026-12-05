@@ -996,6 +996,8 @@ set (PCH_SOURCES
 	# common/cutscenes/movieplayer.cpp).
 	roth/roth_gdv.cpp
 	roth/roth_movie.cpp
+	# The original's click in the flat game (roth_click.h engine-free, tools/click_test).
+	roth/roth_click.cpp
 	# RAW counters/loops, texture oddments, player effects, particles
 	# (engine-free, tools/cmdcore_test).
 	roth/roth_cmdcore.cpp

@@ -44,7 +44,7 @@
 #include "roth_movie.h"       // the GDV player: movies the flow asks for
 #include "roth_lightramp.h"   // the 0x1d ramp and the light byte add
 #include "roth_actors_engine.h"   // objects, creatures, bullets, player damage (roth_actors.h)
-#include "roth_cursor.h"          // classify_cursor_target_object, engine-free (tools/vrpick_test)
+#include "roth_cursor.h"          // classify_cursor_target_object, engine-free (tools/click_test)
 #include "p_maputl.h"             // FBlockLinesIterator, P_PointOnLineSide
 
 #include <algorithm>
@@ -70,7 +70,7 @@
 #include "r_data/sprites.h"  // the sprite tables, for an object's pick box
 #include "r_state.h"
 #include "texturemanager.h"   // ReapplyWallFace: a swapped-in picture's size
-#include "p_trace.h"       // Trace, for the floor-click probe in UseFlat
+#include "p_trace.h"       // Trace, for the pick (PickFrom)
 #include "printf.h"
 #include "c_dispatch.h"
 #include "c_cvars.h"
@@ -488,7 +488,7 @@ const char *VariantName(LinkVariant v)
 //   0x19/0x31, a floor      (dispatch_entry_command_trigger:3068)
 //       NO direction mask at all. Bit 0 instead selects WHICH SURFACE:
 //       `(record[+6] & 1) ? (type == 8) : (type == 2)`, the mid-platform top
-//       versus the sector floor. Implemented in UseFlat.
+//       versus the sector floor. Implemented in roth_surfbox.h (SurfFlagsAdmit) for UseMatch.
 //       The category-B twin (:3100) uses a third table, dir_mask2 = { 1, 2, 4,
 //       8 }, with four distinct bits. PORTED in roth_surfbox.h SurfFlagsAdmit.
 //
@@ -5929,6 +5929,7 @@ void BeginLevel(const Map &map, FLevelLocals *level, Log *log)
 	// first song, so this has to be up before it.
 	SoundBeginLevel(map, level, log);
 	ActorsBeginLevel(g.map, level, log);
+	ClickBeginLevel();   // the original's click, fresh for the level (roth_click.cpp)
 	PlayerMoveBeginLevel(g.map, level, log);
 
 	// The game core is attached once: its flags and items are the game's, not
@@ -6414,6 +6415,7 @@ void BeginLevel(const Map &map, FLevelLocals *level, Log *log)
 
 void EndLevel()
 {
+	ClickEndLevel();
 	InterfaceEndLevel();
 	PlayerMoveEndLevel();
 	CmdClearParticleActors(false);      // the level's thinkers go with it
@@ -7385,206 +7387,6 @@ void NotifyPlayerSector(int playerNum, AActor *mo)
 
 //==========================================================================
 //
-// UseFlat -- the dispatch for 0x19 and 0x31, the FLOOR-CLICK triggers.
-//
-// GAME_core.md 5.2 rows 6 and 12: 0x19 is a left-click on a floor or
-// platform top, 0x31 a right-click on a floor, ceiling or platform. STUDY1
-// binds 12 of the former -- six of them on sector 221 alone -- and none of the
-// latter.
-//
-// WHY P_UseLines CANNOT DO THIS. Its whole path is two-dimensional: start and
-// end are DVector2 and P_UseTraverse walks lines out of the blockmap. There is
-// no floor in it to hit, and no pitch either, so "the player is looking down at
-// the floor" is not a question it can be asked. That is the structural reason
-// these 12 triggers had no caller and why wiring FireSectorTriggers to sector
-// entry looked like the only option -- it was the only option THROUGH THAT
-// PATH. A ray that can hit a flat is a different instrument.
-//
-// THIS RUNS BEFORE THE LINE PATH, and it was a fallback after it until that
-// proved wrong. P_UseTraverse's blocked path ends in `return true` -- "can't
-// use through a wall", with the *usefail sound -- so an OBSTRUCTED ray reports
-// the use as consumed. Guarding this on `!used` skipped it in exactly the case
-// it was needed: standing in sector 409 looking down at its floor, the 2D ray
-// met a wall, the use was eaten, and the floor trigger under the crosshair was
-// never offered. Nothing in the log said so either, because the guard was
-// outside this function.
-//
-// Running first is also closer to the original, not further from it:
-// activate_targeted_object picks whatever is under the cursor and classifies
-// it, so a floor there wins outright (GAME_core.md 4.5). It does not steal a
-// use from a door, because at a shallow pitch the trace reaches the door's wall
-// long before the floor, and this claims the use only when the hit really is a
-// flat carrying a trigger that wants it.
-//
-// Still not the original's shape: that is ONE pick classifying face / floor /
-// object / door together, which wants the object channels too.
-//
-//==========================================================================
-
-bool UseFlat(AActor *who, TrigEvent want)
-{
-	if (!g.active || who == nullptr || who->Sector == nullptr) return false;
-
-	// THE FLAT GAME'S CLICK IS THE VIEW'S RAY: the crosshair is where the original's cursor would be,
-	// so the use key picks along the ray through it -- from the VIEW point (it started at half the
-	// pawn's height, which is not where the player looks from), with the pitch. The same picker the
-	// hands use (PickFrom), so a wall face gets the use at the point the crosshair is on: its band and
-	// its texel, which the surface box is tested against (roth_surfbox.h). A floor goes on to
-	// UseFlatAt as before; a door leaf or an object to the paths after this one, as before.
-	const double range = who->FloatVar(NAME_UseRange);
-	const DVector3 start = who->player != nullptr ? DVector3(who->Pos().XY(), who->player->viewz)
-	                                                : who->PosPlusZ(who->Height * 0.5);
-	const DAngle pitch = who->Angles.Pitch;
-	const DVector3 dir(
-		who->Angles.Yaw.Cos() * pitch.Cos(),
-		who->Angles.Yaw.Sin() * pitch.Cos(),
-		-pitch.Sin());
-
-	// THE REACH IS PLANAR, measured: the original's pick depth is 2z + 64 with
-	// z the horizontal distance along the yaw, at every pitch
-	// (REMAROTH_MEASURED.md 13), and UseRange is that z (rothmap.cpp). A
-	// pitched ray reaches the same z only 1/cos(pitch) further along itself,
-	// so it is traced that far and the hit is then held to z < UseRange.
-	const double planarSpan = std::max(0.05, pitch.Cos());
-	Pick p;
-	if (!PickFrom(who, start, dir, range / planarSpan, p))
-	{
-		if (roth_trigger_debug)
-			Printf("roth_trigger: eye probe -- nothing within %.0f units\n", range);
-		return false;
-	}
-	if (roth_trigger_debug)
-		Printf("roth_trigger: eye probe -- %s at (%.1f %.1f %.1f), from z %.1f pitch %.1f\n", PickKindName(p),
-			p.hitPos.X, p.hitPos.Y, p.hitPos.Z, start.Z, pitch.Degrees());
-	{
-		const double z = (p.hitPos.XY() - who->Pos().XY()) | who->Angles.Yaw.ToVector(1.0);
-		if (z >= range)
-		{
-			if (roth_trigger_debug)
-				Printf("roth_trigger: eye probe -- hit at planar %.1f, past the use range %.0f\n", z, range);
-			return false;
-		}
-	}
-	if (p.kind == Pick::WallFace) return Activate(p, who, want);
-	if (p.kind != Pick::Flat || p.ceiling) return false;
-
-	FTraceResults res{};
-	res.HitType = TRACE_HitFloor;
-	res.Sector  = p.sector;
-	res.HitPos  = p.hitPos;
-	res.ffloor  = (F3DFloor *)p.ffloor;
-	return UseFlatAt(who, res, want);
-}
-
-bool UseFlatAt(AActor *who, const FTraceResults &res, TrigEvent want)
-{
-	if (!g.active || who == nullptr) return false;
-
-	if (res.HitType != TRACE_HitFloor && res.HitType != TRACE_HitCeiling)
-	{
-		if (roth_trigger_debug)
-			Printf("roth_trigger: not a flat (TRACE_HitNone 0, HitFloor %d,"
-				" HitCeiling %d)\n", (int)TRACE_HitFloor, (int)TRACE_HitCeiling);
-		return false;
-	}
-	if (res.Sector == nullptr)
-	{
-		if (roth_trigger_debug)
-			Printf("roth_trigger: flat probe hit a flat with NO sector\n");
-		return false;
-	}
-
-	// Stage "what the player just used" as the SECTOR, because a key of 0 in the
-	// chain resolves to it the same way a face does on a wall.
-	g.activeSector = res.Sector->sectornum;
-
-	// A USE IS ONE RECORD, as on a face (ActivateLine): the first of the records keyed to this
-	// sector's command id that is not spent, wants this surface (+6 bit 0) and whose SURFACE BOX
-	// holds the hit texel (roth_surfbox.h). This loop used to fire every use binding of the sector:
-	// STUDY1's desk top (id 13) carries seven, one per thing on it, each with its own box.
-	if (want == TrigEvent::Use)
-	{
-		const uint16_t rec = res.HitType == TRACE_HitFloor
-			? UseMatchFlat(res.Sector, (res.ffloor != nullptr), res.HitPos, nullptr, roth_trigger_debug) : (uint16_t)0;
-		if (rec == 0)
-		{
-			if (roth_trigger_debug)
-				Printf("roth_trigger: %s sector %d use -> no record matches\n", (res.ffloor != nullptr) ? "platform top" : "floor",
-					res.Sector->sectornum);
-			return false;
-		}
-		if (roth_trigger_debug)
-			Printf("roth_trigger: %s sector %d use -> record #%u fires\n", (res.ffloor != nullptr) ? "platform top" : "floor",
-				res.Sector->sectornum, (unsigned)rec);
-		FireUseRecord(rec);
-		return true;   // the click went to a record (fire_object_use_trigger returns -1 on a match)
-	}
-
-	auto it = g.bySector.find(res.Sector->sectornum);
-	if (it == g.bySector.end())
-	{
-		if (roth_trigger_debug)
-			Printf("roth_trigger: flat in sector %d -- NO chain bound\n",
-				res.Sector->sectornum);
-		return false;
-	}
-
-	// WHICH SURFACE THE RECORD WANTS. Not a direction mask -- this channel has
-	// none, and applying the sector-enter one here was wrong.
-	//
-	// dispatch_entry_command_trigger's type-2/8 branch (E/raw_commands.c:3068):
-	//
-	//     fire = (record[+6] & 1) ? (type == 8) : (type == 2)
-	//
-	// type 2 is the sector floor, type 8 the mid-platform top. So bit 0 of
-	// +0x06 SELECTS BETWEEN THEM -- GAME_core.md 4.5's "record flag bit0
-	// selects the platform-top instead of the sector floor" -- and the branch
-	// carries no dir_mask at all, unlike the type-3 face branch beside it.
-	//
-	// THIS CODE USED TO CALL FacingAllows HERE, which reads bits 0-3 as
-	// facing-BLOCK bits. On a floor record bit 0 means "platform top", so a
-	// platform record was being suppressed or not depending on which way the
-	// player happened to face. It was inert for every 0x19 in STUDY1 because
-	// they all carry mask 0x00, and the one place it was not inert is the one
-	// place a trigger went missing: the silent `continue` it caused is the
-	// unprinted exit that made sector 409's 0x19 look like it had no binding.
-	//
-	// A mid-platform here is a 3D floor, so the trace saying it hit one (ffloor
-	// non-null) is the type-8 case.
-	const bool hitPlatformTop = (res.ffloor != nullptr);
-
-	bool any = false;
-	for (const Binding &b : it->second)
-	{
-		if (b.event != want) continue;
-
-		const bool wantsPlatformTop = (b.fireFlags & 1) != 0;
-		if (wantsPlatformTop != hitPlatformTop)
-		{
-			if (roth_trigger_debug)
-				Printf("roth_trigger: sector %d 0x%02x wants the %s, ray hit the"
-					" %s -- not firing\n", res.Sector->sectornum,
-					(unsigned)b.opcode,
-					wantsPlatformTop ? "platform top" : "sector floor",
-					hitPlatformTop ? "platform top" : "sector floor");
-			continue;
-		}
-
-		if (roth_trigger_debug)
-			Printf("roth_trigger: %s sector %d 0x%02x %s flags 0x%02x -> firing\n",
-				res.HitType == TRACE_HitFloor
-					? (hitPlatformTop ? "platform top" : "floor") : "ceiling",
-				res.Sector->sectornum, (unsigned)b.opcode, TrigEventName(b.event),
-				(unsigned)b.fireFlags);
-		// A floor USED: the sound, no position. EXAMINED: no sound.
-		StageChainSound(want == TrigEvent::Use ? b.sound : (uint16_t)0);
-		any |= Fire(b.chain);
-	}
-	return any;
-}
-
-//==========================================================================
-//
 // POINTING AT THINGS -- ONE RAY, ASKED ONCE
 //
 // The header says why this exists. The two things worth repeating at the code:
@@ -7600,7 +7402,7 @@ bool UseFlatAt(AActor *who, const FTraceResults &res, TrigEvent want)
 // 2. HITS ARRIVE NEAREST FIRST, so the first one that means something in
 //    Realms terms IS the answer and the scan stops there. Anything the port
 //    cannot act on is stepped over rather than ending the search, which is the
-//    whole difference between this and the trace UseFlat used to run.
+//    whole difference between this and a stop-at-first trace.
 //
 //==========================================================================
 
@@ -7885,96 +7687,6 @@ bool PickFrom(AActor *who, const DVector3 &start, const DVector3 &dir,
 	return true;
 }
 
-bool Activate(const Pick &p, AActor *who, TrigEvent want)
-{
-	if (!g.active || who == nullptr) return false;
-
-	// THE EXAMINE CHANNEL IS ITS OWN DISPATCH (ExaminePick). It used to come
-	// through here and on to ActivateLine with SPAC_UseBack -- which that
-	// function counts as a USE, so an examine on a wall fired the wall's 0x18
-	// use triggers and never its 0x32.
-	if (want == TrigEvent::Examine) return ExaminePick(p, who);
-
-	switch (p.kind)
-	{
-	case Pick::DoorLeaf:
-		// A leaf is not a trigger and has no chain: it IS the door. Examining
-		// one is not a thing the original does, so only a use swings it.
-		// Through ActivateLine, which passes a use on a closed leaf to the room
-		// face behind it (the original's route) and swings the leaf by itself
-		// only where that face has no chain.
-		if (want != TrigEvent::Use || p.line == nullptr) return false;
-		{
-			DVector3 hp = p.hitPos;
-			return ActivateLine(p.line, who, p.side, SPAC_Use, &hp);
-		}
-
-	case Pick::WallFace:
-		// WITH THE HIT POSITION, which is the entire point. ActivateLine's one
-		// existing caller passes nullptr, so the wall-band gate has never run
-		// on any channel; handing it a real hit point is what turns that rule
-		// on for the first time.
-		{
-			DVector3 hit = p.hitPos;
-			return ActivateLine(p.line, who, p.side, SPAC_Use, &hit);
-		}
-
-	case Pick::Prop:
-		return ActivateObject(p.actor, want);
-
-	case Pick::Flat:
-	{
-		// A ceiling (type 1) or a platform's underside (type 7) has no use
-		// channel: dispatch_entry_command_trigger knows 3, 8 and 2 only
-		// (E/raw_commands.c:3018, 3058).
-		if (p.ceiling) return false;
-		// UseFlatAt wants a trace result. Fill in the fields it reads rather
-		// than tracing again -- the ray has already been walked once and a
-		// second walk down a slightly different line is how two answers to one
-		// question get created. THE 3D FLOOR GOES WITH IT: it is what tells a
-		// platform top (type 8) from the sector floor (type 2), and passing
-		// nullptr here made every hand pick read as the sector floor.
-		FTraceResults res{};
-		res.HitType = TRACE_HitFloor;
-		res.Sector  = p.sector;
-		res.HitPos  = p.hitPos;
-		res.ffloor  = (F3DFloor *)p.ffloor;
-		return UseFlatAt(who, res, want);
-	}
-
-	default:
-		return false;
-	}
-}
-
-//==========================================================================
-//
-// THE OBJECT CHANNEL
-//
-// Transcribed from run_leftclick_object_trigger (E/raw_commands.c:2920) and
-// dispatch_entry_command_trigger_b's channel 2 (:3145-3164) -- the only two
-// places the original acts on a clicked object. In order, both do:
-//
-//   1. the object's id is word[obj + 0x0e], which roth_raw.h already names
-//      Object::commandID. Id 0 means the object is not addressable at all.
-//   2. walk the category's list and take the FIRST record whose key at +0x08
-//      equals that id and whose +0x02 does NOT carry bit 3 (spent).
-//   3. left-click only: +0x06 bit 1 means destroy-on-use, and the chain is
-//      meant to run with the object already gone.
-//   4. left-click only: branch on the BASE at +0x03 -- base 2 is a light
-//      switch, base 8 runs the chain, anything else acts but does nothing.
-//      The examine channel has no base branch: it just walks the chain.
-//   5. the examine channel carries NO direction mask and NO bounding box. The
-//      original says so in its own comment on that branch.
-//
-// THE LIGHT SWITCH IS THE POINT. LightSwitch() and its effect tick have been
-// here for weeks; what was missing was any route from clicking an object to
-// them -- so a switch authored as an object could not work while the identical
-// switch authored as a wall face could, and nothing about that was visible
-// from outside the engine.
-//
-//==========================================================================
-
 // word[obj + 4] ^= 1, which is NOT a state flag: +0x04 is the texture pair
 // (index in the low byte, source in the high one), so flipping bit 0 swaps the
 // object to its neighbouring sprite. That IS how a lever shows which way it is
@@ -7998,156 +7710,6 @@ static void FlipObjectTexture(int rothSector, int rothIndex)
 	else g.unhandledOps[0x02]++;    // no sprite built for the flipped word
 }
 
-bool ActivateObject(AActor *mo, TrigEvent want)
-{
-	if (!g.active || mo == nullptr) return false;
-
-	int rothSector = -1, rothIndex = -1;
-	if (!ObjectForActor(mo, rothSector, rothIndex)) return false;
-	if (rothSector < 0 || rothSector >= (int)g.map.objects.size()) return false;
-	const std::vector<Object> &group = g.map.objects[rothSector];
-	if (rothIndex < 0 || rothIndex >= (int)group.size()) return false;
-
-	const uint16_t id = group[rothIndex].commandID;
-	if (id == 0)
-	{
-		if (roth_trigger_debug)
-			Printf("roth_trigger: object %d/%d carries id 0 -- not addressable\n",
-				rothSector, rothIndex);
-		// No command: a plain object, which the original picks up or
-		// examines (input.c:1034-1086, 982-1014).
-		return InterfaceObjectAction(mo, rothSector, rothIndex, want == TrigEvent::Use);
-	}
-
-	auto it = g.byObject.find((int)id);
-	if (it == g.byObject.end())
-	{
-		if (roth_trigger_debug)
-			Printf("roth_trigger: object %d/%d (id %u) -- NO chain bound\n",
-				rothSector, rothIndex, (unsigned)id);
-		return InterfaceObjectAction(mo, rothSector, rothIndex, want == TrigEvent::Use);
-	}
-
-	// Stage "what the player just acted on" as the OBJECT, the same way a face
-	// and a sector are staged, so a chain command carrying key 0 finds it.
-	g.activeObjectSector = rothSector;
-	g.activeObjectIndex  = rothIndex;
-	g.activeFace = -1;          // run_leftclick_object_trigger :2950, g_active_object(s) = 0
-
-	bool any = false;
-	for (const Binding &b : it->second)
-	{
-		if (b.event != want) continue;
-
-		// THE MATCHED RECORD, not the record its link names. This used to be
-		// Rec(b.chain) -- the trigger's +0x04 -- so a light switch was run on
-		// whatever record its link pointed at, and one with a link of 0 never
-		// ran at all. run_leftclick_object_trigger hands cmd_light_switch the
-		// record it matched by id (raw_commands.c:2932-2936, 2953-2954), and
-		// skips a matched record that is disabled (:2950).
-		Command *rec = Rec(b.record);
-		if (rec == nullptr) continue;
-
-		// BASE 2: a light switch. The record IS the switch -- there is no chain
-		// to walk -- so this branch returns without firing one, as the original
-		// does. Use only; the examine channel has no base branch.
-		if (want == TrigEvent::Use && b.opcode == 0x02)
-		{
-			if (rec->modifier & 0x08) continue;                        // :2950
-			if (LightSwitch(rec, (int)b.record) != CMD_ACTED) continue;
-
-			// The sound at +0x0e, stored one higher so 0 can mean silence:
-			// play_sound_effect(snd - 1, 0) (raw_commands.c:2955-2957).
-			const uint16_t snd = rec->Word(0x0E);
-			if (snd != 0) SoundPlayEffect((uint32_t)snd - 1, 0);
-
-			FlipObjectTexture(rothSector, rothIndex);
-
-			if (roth_trigger_debug)
-				Printf("roth_trigger: object %d/%d (id %u) LIGHT SWITCH -> acted"
-					" (sound id %u, 0 = silent)\n",
-					rothSector, rothIndex, (unsigned)id, (unsigned)snd);
-			any = true;
-			continue;
-		}
-
-		if (roth_trigger_debug)
-			Printf("roth_trigger: object %d/%d (id %u) base 0x%02x %s -> firing\n",
-				rothSector, rothIndex, (unsigned)id, (unsigned)b.opcode,
-				TrigEventName(b.event));
-
-		// DESTROY ON USE, before the chain runs, which is the order the original
-		// uses -- the chain is written expecting the object to be gone.
-		const bool destroys = (want == TrigEvent::Use) && (b.fireFlags & 2) != 0;
-		if (destroys)
-		{
-			if (roth_trigger_debug)
-				Printf("roth_trigger: object %d/%d destroyed on use\n",
-					rothSector, rothIndex);
-			mo->Destroy();
-		}
-
-		// An object USED runs its chain with the record's sound and no
-		// position (run_command_chain, raw_commands.c:3929-3936); an object
-		// EXAMINED clears the sound (fire_trigger_on_interact, :1683).
-		StageChainSound(want == TrigEvent::Use ? b.sound : (uint16_t)0);
-		any |= Fire(b.chain);
-		if (destroys) break;    // the actor is gone; nothing else may touch it
-	}
-	// g_command_active_chain is cleared when the object's chain exits
-	// (raw_commands.c:1331, 2960, 2964): a later chain has no clicked object.
-	g.activeObjectSector = -1;
-	g.activeObjectIndex  = -1;
-	return any;
-}
-
-// IS THIS OBJECT AN ITEM THE ORIGINAL'S USE PICKS UP? (The VR pickup's flight to the hand, roth_vrpick.cpp.) The
-// original's left click on an object (activate_targeted_object, ROTH.C input.c:1026-1066, type 4): +9 bits
-// 0x12 refuse it; a matching left-click record runs its chain (run_leftclick_object_trigger); with none, a
-// non-keyed object without bit 0x10 goes to give_item_by_dbase_id(its render id). So an object is taken by
-// its use when
-//   - it IS an item: its picture is a pickable inventory record's (is_item_id_pickable, IsItemIdPickable), and
-//   - its use gives it: a use record of its id (0x08 / 0x02, as bound here) whose chain, walked by its links to
-//     the next trigger as roth_vrpicktest's "needs" walks it, holds a 0x29 give_item of THAT item or of key 0
-//     (the object just clicked, raw_commands.c:4801-4822) -- the Key, the Book, the Matchbox in STUDY1 -- or it
-//     has no record at all and the type-4 branch would give it (InterfaceObjectTakeable: no chain, not keyed).
-// An object whose use gives some OTHER item (a drawer, a box, a painting that hands something over) is not the
-// item and is not offered; nor one whose id binds only an examine record (this port's ActivateObject then does
-// nothing on a use, where the original's type-4 branch would give it -- not changed here). The chain's own
-// conditions are not evaluated: the catch runs the original's use itself, and if that gives nothing the grab
-// carries the thing.
-bool ObjectIsPickupItem(AActor *mo)
-{
-	if (!g.active || mo == nullptr) return false;
-	int rothSector = -1, rothIndex = -1;
-	if (!ObjectForActor(mo, rothSector, rothIndex)) return false;
-	if (rothSector < 0 || rothSector >= (int)g.map.objects.size()) return false;
-	const std::vector<Object> &group = g.map.objects[rothSector];
-	if (rothIndex < 0 || rothIndex >= (int)group.size()) return false;
-	const Object &o = group[rothIndex];
-	if (o.renderType & 0x12) return false;                                   // input.c:1034
-	if (!TheDbase100().IsLoaded()) return false;
-	const int32_t renderId = (int32_t)(uint16_t)(o.textureIndex | (o.textureSource << 8));
-	if (!IsItemIdPickable(TheDbase100(), renderId)) return false;           // not an item at all
-	const int item = TheDbase100().FindItemByRenderId((uint16_t)renderId);
-	const uint16_t id = o.commandID;
-	auto it = id != 0 ? g.byObject.find((int)id) : g.byObject.end();
-	if (it == g.byObject.end()) return InterfaceObjectTakeable(rothSector, rothIndex);   // the type-4 pickup
-	for (const Binding &b : it->second)
-	{
-		if (b.event != TrigEvent::Use) continue;
-		int guard = 0;
-		for (uint16_t k = b.chain; k != 0 && guard < 64; guard++)
-		{
-			const Command *c = Rec(k);
-			if (c == nullptr || (guard > 0 && c->isTrigger)) break;
-			if (c->opcode == 0x29 && (c->key == 0 || (int)c->key == item)) return true;
-			k = c->nextIndex;
-		}
-	}
-	return false;
-}
-
 //==========================================================================
 //
 // THE ORIGINAL'S CURSOR ON A PICK: classify_cursor_target_object and
@@ -8167,12 +7729,10 @@ bool ObjectIsPickupItem(AActor *mo)
 //     a hand the ray's yaw stands for the view's, roth_runtime.h)
 //  4. a closed door is its room face; type 6 only while the leaf is away from
 //     shut (RC/doors.c: the pool record exists only then)
-//                                                -> ResolvePick (DoorLeaf). A
-//     closed leaf whose room face carries NO use trigger stays type 6: this
-//     port swings such a leaf by itself (ActivateLine), so the cursor says so.
+//                                                -> ResolvePick (DoorLeaf)
 //
 // classify_cursor_target_object (IN:1111-1245)    -> roth_cursor.h ClassifyCursorFacts, its
-//   callees' answers gathered by ClassifyPick. [V: tools/vrpick_test runs the original's own text of
+//   callees' answers gathered by ClassifyPick. [V: tools/click_test runs the original's own text of
 //   the function beside it on every combination of type, def+9 bits, callee answers and depth band]
 //  5. flags, count, out-of-range cleared         IN:1115-1117  -> top
 //  6. type 4 keyed (def+9 & 1): depth >= 600 -> L162b3; no unflagged
@@ -8243,7 +7803,7 @@ bool ObjectIsPickupItem(AActor *mo)
 // examine_object_under_cursor (IN:979-1015)      -> ExaminePick
 // 26. a match -> examine_world_object(rec), -1  IN:990-994
 // 27. else type 4: OnInspect, eval_dialogue_record_condition_with_cleanup
-//     (block, 1), -1                             IN:995-1013 -> InterfaceObjectAction(.., false)
+//     (block, 1), -1                             IN:995-1013 -> InterfaceObjectInspect
 // 28. else 0                                     IN:1014
 // examine_world_object (IN:953-970)
 // 29. g_pending_command_record = 0, the sound latch's position = none
@@ -8266,8 +7826,27 @@ bool ObjectIsPickupItem(AActor *mo)
 // 38. type 3 + primary -> examine; type 5 + primary -> the type-3 branch
 // 39. type 3 + secondary -> type 4 -> activate_targeted_object, which gates
 //     depth < 600 itself                         GC:L16ab5, L16c71; IN:1031
-// 40. type 5 + secondary: trigger_weapon_fire at the cursor -> NOT PORTED: the
-//     VR weapon is fired by its own trigger.
+// 40. type 5 + secondary: trigger_weapon_fire at the cursor
+//     -> all of run_gameplay_frame's click is roth_click.h RunGameplayFrame (its own checklist F1-F14,
+//     [V: tools/click_test, the original's own text beside it]), driven by roth_click.cpp.
+//
+// activate_targeted_object (IN:1026-1100)        -> roth_click.h ActivateTargetedObject (its checklist
+//   A1-A8, [V: tools/click_test]); its callees, below ExaminePick:
+// 41. find_unflagged_object_by_key on the left-click directory (category slot 0, the object table's
+//     +0x08/+0x0a; roth_raw.cpp's slot note)    RE:11074-11094 -> ObjectHasClickRecord, PickFindUnflaggedObjectByKey
+// 42. run_leftclick_object_trigger: pending record 0; id 0 or no directory -> 0; the FIRST record of
+//     slot 0 not spent (+2 bit 3) whose key is the id, none -> 0; the command source = the object;
+//     +6 bit 1 destroys the object first; active objects cleared; spent -> 0; base 2 the light switch
+//     (acted: the sound +0x0e - 1, word[obj+4] ^= 1 unless destroyed), -1; base 8 run_command_chain
+//     (the sound latch +0x0a, the flow, the chain), -1; any other base -1
+//                                                RC:2920-2970, 3927-3945 -> PickRunLeftclickObjectTrigger
+// 43. fire_object_use_trigger: dispatch_entry_command_trigger (checklist 22), its seeds (type 3: the
+//     face and its sector, no source; types 2/8: no face, no chain object), then
+//     fire_command_contact_trigger (the record's sound, the flow, the chain, one-shot spent)
+//                                                RC:2787-2800, 3010-3093, 1685-1708 -> PickFireObjectUseTrigger
+// 44. give_item_by_dbase_id(word[def+4], def)    IN:1077 -> PickGiveItemByDbaseId (InterfaceGiveObjectItem)
+// 45. destroy_dynamic_entity                     IN:1085 -> PickDestroyDynamicEntity
+// 46. toggle_door_open_state(word[rec+0x1c])     IN:1087-1098 -> PickToggleDoorOpenState (ToggleDoor)
 //
 //==========================================================================
 
@@ -8569,8 +8148,10 @@ bool ResolvePick(const Pick &p, ResolvedPick &r)
 			if (rf != g.doorLeafRoomFace.end())
 			{
 				auto fs = g.faceToSide.find(rf->second);
-				if (fs != g.faceToSide.end() && fs->second >= 0 && fs->second < (int)g.level->sides.Size()
-					&& HasEvent(fs->second, TrigEvent::Use))
+				// Whatever the face carries: the original sees the face, trigger or not (this used to
+				// keep a shut leaf whose face had no use trigger as type 6, so this port swung it by
+				// itself -- a door the original never opens by a click).
+				if (fs != g.faceToSide.end() && fs->second >= 0 && fs->second < (int)g.level->sides.Size())
 				{
 					r.type = 3;
 					r.sideIdx = fs->second;
@@ -8615,17 +8196,19 @@ bool Spent(uint16_t record)
 	return c == nullptr || (c->modifier & 0x08) != 0;
 }
 
-// Checklist 19.
-bool ObjectHasClickRecord(uint16_t id)
+// Checklist 19 / 41: find_unflagged_object_by_key walks the object table's left-click directory
+// (+0x08/+0x0a, category slot 0), not the whole table (renderer.c:11074-11094).
+uint16_t LeftClickRecordOf(uint16_t id)
 {
-	if (id == 0) return false;
-	for (const Command &c : g.map.commands)
+	if (id == 0) return 0;
+	for (uint16_t idx : g.map.categories[0])
 	{
-		const uint8_t base = c.opcode & 0x7f;
-		if ((base == 0x08 || base == 0x02) && !(c.modifier & 0x08) && c.key == id) return true;
+		const Command *c = Rec(idx);
+		if (c != nullptr && !(c->modifier & 0x08) && c->key == id) return idx;
 	}
-	return false;
+	return 0;
 }
+bool ObjectHasClickRecord(uint16_t id) { return LeftClickRecordOf(id) != 0; }
 
 // Checklist 20.
 bool ObjectImpactLink(uint16_t id)
@@ -8793,24 +8376,135 @@ bool ExaminePick(const Pick &p, AActor *who)
 		return true;   // examine_object_under_cursor answers -1 on a match (26)
 	}
 	// 27: an object's OnInspect.
-	if (r.type == 4 && p.actor != nullptr)
-		return InterfaceObjectAction(p.actor, r.objSector, r.objIndex, false);
+	if (r.type == 4)
+		return InterfaceObjectInspect(r.objSector, r.objIndex);
 	return false;
 }
 
-//==========================================================================
-//
-// THINGS WORKED BY HAND (roth_handworks.cpp, docs/VR_HANDWORKS.md): what the hands need to know of a door's hinge and
-// of a record's chain. Read only; outside the anonymous namespaces (CLAUDE.md's build trap).
-//
-//==========================================================================
+//--------------------------------------------------------------------------
+// The callees of activate_targeted_object on a pick (checklist 41-46; roth_click.h A1-A8).
+//--------------------------------------------------------------------------
 
-//==========================================================================
-//
-// PickTestTarget -- a test instrument for roth_vrpicktest (roth_vrpick.cpp).
-// Not a rule of the game: it only chooses something to aim a test at.
-//
-//==========================================================================
+uint8_t PickRecordType(const Pick &p)
+{
+	ResolvedPick r;
+	if (!g.active || !ResolvePick(p, r)) return 0;
+	return r.type;
+}
+
+uint8_t PickObjectDefFlags(const Pick &p)
+{
+	ResolvedPick r;
+	if (!g.active || !ResolvePick(p, r) || r.type != 4 || r.obj == nullptr) return 0;
+	return r.obj->renderType;   // def + 9
+}
+
+bool PickFindUnflaggedObjectByKey(const Pick &p)
+{
+	ResolvedPick r;
+	if (!g.active || !ResolvePick(p, r) || r.type != 4 || r.obj == nullptr) return false;
+	return ObjectHasClickRecord(r.obj->commandID);
+}
+
+int32_t PickRunLeftclickObjectTrigger(const Pick &p)
+{
+	ResolvedPick r;
+	if (!g.active || !ResolvePick(p, r) || r.type != 4 || r.obj == nullptr) return 0;
+	g.pendingRecord = 0;                                                          // RC:2922
+	const uint16_t id = r.obj->commandID;
+	const uint16_t recIdx = LeftClickRecordOf(id);                               // RC:2924-2936
+	if (recIdx == 0)
+	{
+		if (roth_trigger_debug) Printf("roth_click: object %d/%d (id %u): no left-click record\n", r.objSector, r.objIndex, (unsigned)id);
+		return 0;
+	}
+	Command *rec = Rec(recIdx);
+	if (rec == nullptr) return 0;
+	// The command source is the object (RC:2938); a key of 0 in its chain names it.
+	g.activeObjectSector = r.objSector;
+	g.activeObjectIndex = r.objIndex;
+	bool destroyed = false;
+	if (rec->fireFlags & 2)                                                       // RC:2939-2945
+	{
+		// Destroy-on-use: the object leaves first, and the source becomes the original's sentinel
+		// (nothing a later key-0 command can name).
+		if (p.actor != nullptr) p.actor->Destroy();
+		g.activeObjectSector = g.activeObjectIndex = -1;
+		destroyed = true;
+	}
+	g.activeFace = -1;                                                            // RC:2946, g_active_object(s) = 0
+	if (rec->modifier & 0x08) { g.activeObjectSector = g.activeObjectIndex = -1; return 0; }   // RC:2947
+	const uint8_t base = rec->opcode & 0x7f;                                      // byte[rec+3]
+	int32_t result = -1;
+	if (base == 0x02)                                                             // RC:2950-2957
+	{
+		if (LightSwitch(rec, (int)recIdx) == CMD_ACTED)
+		{
+			const uint16_t snd = rec->Word(0x0E);
+			if (snd != 0) SoundPlayEffect((uint32_t)snd - 1, 0);
+			if (!destroyed) FlipObjectTexture(r.objSector, r.objIndex);
+		}
+	}
+	else if (base == 0x08)                                                        // RC:2958-2959, run_command_chain
+	{
+		// run_command_chain (RC:3927-3945): the pending sound from +0x0a, the flow pre-pass, the
+		// chain from the record (Fire walks the flow first), no one-shot marking.
+		StageChainSound(rec->aux);
+		Fire(rec->chainStart);
+	}
+	if (roth_trigger_debug)
+		Printf("roth_click: object %d/%d (id %u): left-click record #%u base 0x%02x%s\n", r.objSector, r.objIndex,
+			(unsigned)id, (unsigned)recIdx, (unsigned)base, destroyed ? " (destroyed on use)" : "");
+	g.activeObjectSector = g.activeObjectIndex = -1;                             // 0x8a134 = 0 on exit
+	return result;
+}
+
+int32_t PickFireObjectUseTrigger(const Pick &p)
+{
+	ResolvedPick r;
+	if (!g.active || !ResolvePick(p, r)) return 0;
+	if (r.type != 3 && r.type != 2 && r.type != 8) return 0;                      // RC:3018, 3058: 3, 8, 2 only
+	const uint16_t recIdx = UseMatch(r, roth_trigger_debug != 0);
+	if (recIdx == 0) return 0;
+	if (r.type == 3)                                                              // RC:3044-3048: the seeds
+	{
+		auto f = g.sideToFace.find(r.sideIdx);
+		g.activeFace = f != g.sideToFace.end() ? f->second : -1;
+		g.activeObjectSector = g.activeObjectIndex = -1;
+		if (r.sector != nullptr) g.activeSector = r.sector->sectornum;
+	}
+	else                                                                          // RC:3082
+	{
+		g.activeFace = -1;
+		g.activeObjectSector = g.activeObjectIndex = -1;
+	}
+	if (roth_trigger_debug)
+		Printf("roth_click: %s use -> record #%u\n", PickKindName(p), (unsigned)recIdx);
+	FireUseRecord(recIdx);                                                        // fire_command_contact_trigger
+	return -1;
+}
+
+int32_t PickGiveItemByDbaseId(const Pick &p)
+{
+	ResolvedPick r;
+	if (!g.active || !ResolvePick(p, r) || r.type != 4 || p.actor == nullptr) return 0;
+	return InterfaceGiveObjectItem(p.actor, r.objSector, r.objIndex);
+}
+
+void PickDestroyDynamicEntity(const Pick &p)
+{
+	if (p.actor != nullptr) p.actor->Destroy();
+}
+
+void PickToggleDoorOpenState(const Pick &p)
+{
+	if (!g.active || p.kind != Pick::DoorLeaf) return;
+	const int toggled = ToggleDoor(p.leafTag);
+	if (roth_trigger_debug)
+		Printf("roth_click: door %d: toggle_door_open_state -> %s\n", p.leafTag, toggled == CMD_ACTED ? "toggled" : "nothing");
+}
+
+bool PickupLockLive() { return InterfacePickupLockLive(); }
 
 void FireSectorTriggers(sector_t *sec, AActor *who, TrigEvent want)
 {
@@ -8988,6 +8682,11 @@ void TickLevelLogic(FLevelLocals *level)
 	// frame loop tests health after the world has ticked.
 	TickGameFlow();
 
+	// The mouse's edges, every tic in every mode; a mode that is not the game frame's (a message
+	// box, the inspect popup, the inventory screen) takes its click here (roth_click.cpp).
+	player_t *clickPlayer = (consoleplayer >= 0 && consoleplayer < MAXPLAYERS && playeringame[consoleplayer]) ? &players[consoleplayer] : nullptr;
+	ClickInput(clickPlayer);
+
 	// A menu or the death wait is modal in the original: the world does not
 	// tick under it. The panels, the sound and a movie the menu asked for
 	// (the movie clips) still run.
@@ -9059,6 +8758,10 @@ void TickLevelLogic(FLevelLocals *level)
 	// game_core.c:488-493). The original's own movement, collision and vertical physics
 	// (roth_playermove.h), two 70 Hz ticks and one frame a tic.
 	PlayerMoveTick(level);
+
+	// run_gameplay_frame's click, after the player's tick (game_core.c:874-876): the crosshair's pick,
+	// classified, and a click on it (roth_click.cpp, roth_click.h, tools/click_test).
+	ClickFrame(clickPlayer);
 
 	DrainDeferred();
 	ApplyPendingWarp();
@@ -9577,6 +9280,84 @@ CCMD(roth_fire)
 	gPendingDialogue.push_back(100000 + idx);
 }
 
+// roth_aim <record> [n] [distance] -- a TEST POSE, the way the oracle pins one: stand the player before the
+// target of a click record and look at it, so a following "roth_click use|examine" clicks it at the
+// crosshair. Not a rule of the game. The target: an object record's n-th object carrying its key (from 0),
+// a face record's n-th face, a floor record's sector. The player is set `distance` units (planar, default
+// 120) back toward where he stands now, on the floor there, eyes at his view height.
+CCMD(roth_aim)
+{
+	if (argv.argc() < 2) { Printf("roth_aim <record> [n] [distance]\n"); return; }
+	if (!g.active || g.level == nullptr) { Printf("roth_aim: no Realms level\n"); return; }
+	const int idx = atoi(argv[1]);
+	const int which = argv.argc() > 2 ? atoi(argv[2]) : 0;
+	const double back = argv.argc() > 3 ? atof(argv[3]) : 120.0;
+	const Command *c = Rec((uint16_t)idx);
+	AActor *pmo = (consoleplayer >= 0 && consoleplayer < MAXPLAYERS) ? players[consoleplayer].mo : nullptr;
+	if (c == nullptr || pmo == nullptr || pmo->player == nullptr) { Printf("roth_aim: no record %d or no player\n", idx); return; }
+	DVector3 target;
+	bool have = false;
+	const uint8_t base = c->opcode & 0x7f;
+	if (base == 0x08 || base == 0x02 || base == 0x30)
+	{
+		int n = 0;
+		for (int si = 0; si < (int)g.map.objects.size() && !have; si++)
+			for (int oi = 0; oi < (int)g.map.objects[si].size() && !have; oi++)
+				if (g.map.objects[si][oi].commandID == c->key && n++ == which)
+				{
+					AActor *mo = FindObjectActor(si, oi);
+					if (mo == nullptr) continue;
+					DVector3 lo, hi;
+					ObjectPickBox(mo, lo, hi);
+					target = (lo + hi) * 0.5;
+					have = true;
+				}
+	}
+	else if (!c->faces.empty() && which < (int)c->faces.size())
+	{
+		auto fs = g.faceToSide.find(c->faces[which]);
+		if (fs != g.faceToSide.end() && fs->second >= 0 && fs->second < (int)g.level->sides.Size())
+		{
+			const side_t &sd = g.level->sides[fs->second];
+			const line_t *ln = sd.linedef;
+			const sector_t *sec = sd.sector;
+			if (ln != nullptr && sec != nullptr)
+			{
+				const DVector2 mid = (ln->v1->fPos() + ln->v2->fPos()) * 0.5;
+				const double fz = sec->floorplane.ZatPoint(mid), cz = sec->ceilingplane.ZatPoint(mid);
+				// a little off the face, on its own side, at mid height
+				DVector2 nrm(ln->delta.Y, -ln->delta.X);
+				nrm.MakeUnit();
+				if (ln->sidedef[1] == &sd) nrm = -nrm;
+				target = DVector3(mid + nrm * 1.0, (fz + cz) * 0.5);
+				have = true;
+			}
+		}
+	}
+	else if (c->sector >= 0 && c->sector < (int)g.level->sectors.Size())
+	{
+		sector_t *sec = &g.level->sectors[c->sector];
+		const DVector2 ctr = sec->centerspot;
+		target = DVector3(ctr, sec->floorplane.ZatPoint(ctr));
+		have = true;
+	}
+	if (!have) { Printf("roth_aim: record %d (base 0x%02x): no target %d\n", idx, (unsigned)base, which); return; }
+	DVector2 away = pmo->Pos().XY() - target.XY();
+	if (away.Length() < 1.0) away = DVector2(1, 0);
+	away.MakeUnit();
+	const DVector2 stand = target.XY() + away * back;
+	sector_t *ss = g.level->PointInSector(stand);
+	const double fz = ss != nullptr ? ss->floorplane.ZatPoint(stand) : pmo->Z();
+	pmo->SetOrigin(DVector3(stand, fz), false);
+	pmo->Vel.Zero();
+	const double eye = fz + pmo->player->viewheight;
+	const DVector3 d = target - DVector3(stand, eye);
+	pmo->Angles.Yaw = DAngle::fromDeg(atan2(d.Y, d.X) * 180.0 / M_PI);
+	pmo->Angles.Pitch = DAngle::fromDeg(-atan2(d.Z, d.XY().Length()) * 180.0 / M_PI);
+	Printf("roth_aim: record %d target %d at (%.0f %.0f %.0f), stand (%.0f %.0f %.0f), yaw %.1f pitch %.1f\n", idx, which,
+		target.X, target.Y, target.Z, stand.X, stand.Y, fz, pmo->Angles.Yaw.Degrees(), pmo->Angles.Pitch.Degrees());
+}
+
 CCMD(roth_inventory)
 {
 	gPendingDialogue.push_back(-1);
@@ -9830,7 +9611,7 @@ bool FlowRebornRequested(player_t *player)
 	const int now = g.level->maptime;
 	const bool fresh = now - lastAsk > 1;
 	lastAsk = now;
-	if (fresh && !g_flowRestarting) InterfaceUse(player);
+	if (fresh && !g_flowRestarting) InterfaceClickModal(player, 0);
 	return true;
 }
 

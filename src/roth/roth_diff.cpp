@@ -175,7 +175,7 @@ static const int FLOOR_LOOK_PITCH = -126;
 //
 // A hitscan is the right instrument: SPAC_Impact is raised from inside the
 // trace machinery, gated on the opt-in TRACE_Impact flag (p_trace.cpp:472), and
-// P_LineAttack is the path that passes it. The flat probe in roth::UseFlat does
+// P_LineAttack is the path that passes it. The click's pick (PickFrom) does
 // NOT -- it traces with TRACE_NoSky only -- so a use cannot raise an impact
 // trigger as a side effect, which was worth checking before trusting either.
 static const int SHOOT_MARKER = -5;

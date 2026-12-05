@@ -577,10 +577,9 @@ void MapLoader::LoadRothMap(MapData *map, FMissingTextureTracker &missingtex)
 		// planar distance z along the yaw is reached exactly when z <= 268: one
 		// to one for the centre of the view, which is the only place the use
 		// key aims. (The original's cursor can also pick off the centre, still
-		// with the same planar z; the use key has no cursor.) roth::UseFlat's
-		// floor probe traces a PITCHED ray, so it lengthens its trace by the
-		// pitch and gates on the same planar z (roth_runtime.cpp). The VR
-		// hands classify by the depth itself (roth_runtime.h PickDepth).
+		// with the same planar z.) The Realms click (roth_click.cpp) traces the
+		// view's PITCHED centre ray and classifies by the original's depth,
+		// 2z + 64 with z planar along the yaw (roth_runtime.h PickDepthOfZ).
 		const double ROTH_USE_RANGE = 268.;
 		Level->ForcedPlayerUseRange = ROTH_USE_RANGE;
 		log.Line("  use range      %.0f units (Doom's default is 64) -- the original's"

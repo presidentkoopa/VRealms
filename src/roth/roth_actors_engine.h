@@ -94,5 +94,8 @@ const std::vector<uint8_t> *ActorsCollisionDims();
 void ActorsDamagePlayerDirect(uint32_t damage);
 // How many 70 Hz ticks the actors have run (a log line: none while the inventory pauses the world).
 int ActorsTickCount();
+// trigger_weapon_fire(x, y) (weapon_combat.c:764-900), as run_gameplay_frame's click calls it (game_core.c
+// L16c14 at the cursor, L16cb1 with 0, 0): roth_click.cpp.
+void ActorsTriggerFire(int32_t aimX, int32_t aimY);
 
 } // namespace roth

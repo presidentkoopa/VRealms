@@ -700,6 +700,12 @@ bool ActorsCreatureBody(int rothSector, int rothIndex, int &radius, int &height)
 	return radius > 0 && height > 0;
 }
 
+void ActorsTriggerFire(int32_t aimX, int32_t aimY)
+{
+	if (!g_actors.active) return;
+	g_actors.world.TriggerFire(aimX, aimY);
+}
+
 bool ActorsObjectHealth(int rothSector, int rothIndex, int32_t &health, uint8_t &state)
 {
 	if (!g_actors.active) return false;

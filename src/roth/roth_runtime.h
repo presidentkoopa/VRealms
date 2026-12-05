@@ -42,7 +42,7 @@ struct line_t;
 struct sector_t;
 class AActor;
 struct FLevelLocals;
-struct FTraceResults;   // UseFlatAt / Pick -- by reference only, no layout needed
+struct FTraceResults;   // Pick -- by reference only, no layout needed
 class  player_t;        // declared as a class in d_player.h:348
 class  FSerializer;     // SerializeRealmsGlobals
 struct event_t;         // FlowResponder
@@ -287,41 +287,15 @@ enum class TrigEvent : uint8_t
 // rather than letting a bound-but-unreachable trigger read as a working one.
 void FireSectorTriggers(sector_t *sec, AActor *who, TrigEvent want);
 
-// Fire the floor-click triggers under the player's aim: 0x19 for a use, 0x31
-// for an examine. Returns true if a chain acted, so the caller can treat the
-// use as consumed.
-//
-// This exists because P_UseLines structurally cannot reach these: its path is
-// two-dimensional (start and end are DVector2, walking lines out of the
-// blockmap), so there is no flat in it to hit and no pitch to ask about. That
-// is why 12 of STUDY1's triggers had no caller, and why "wire FireSectorTriggers
-// to sector entry" looked like the only way to reach them -- it was the only way
-// through that path.
-//
-// Call it BEFORE the line path, not after. P_UseTraverse returns true for "can't
-// use through a wall", so an obstructed ray reports the use as consumed and a
-// `!used` guard skips this in the very case it is needed. It claims the use only
-// when the ray really hits a flat carrying a trigger that wants it, so it does
-// not steal uses from doors.
-bool UseFlat(AActor *who, TrigEvent want);
-
-// The same thing, from a trace somebody else already ran. UseFlat above is now
-// a wrapper that traces from the eye and calls this -- split out so a pick made
-// from a VR hand can reuse the flat rules without a second trace down a
-// different ray, which is how the eye and the hand came to disagree about what
-// the player was pointing at.
-bool UseFlatAt(AActor *who, const FTraceResults &res, TrigEvent want);
-
 //==========================================================================
 //
 // POINTING AT THINGS
 //
 // ONE RAY, ASKED ONCE, AND IT MAY BE A HAND'S.
 //
-// Everything above reaches Realms geometry down a ray the engine chose for its
-// own reasons: P_UseLines walks a two-dimensional path out of the blockmap, and
-// UseFlat traces from the eye. Neither can answer "what is this controller
-// pointing at", because a hand ray has a pitch and those do not.
+// P_UseLines walks a two-dimensional path out of the blockmap, so it has no pitch and no
+// floor to hit. The original's click is ONE pick under the cursor (render_world_view)
+// classifying face, floor, object and door together: this is that pick.
 //
 // WHY A PLAIN STOP-AT-FIRST TRACE IS NOT ENOUGH, measured: the loader gives a
 // Realms face with a sister ML_TWOSIDED and no ML_BLOCKING (rothmap.cpp), and
@@ -381,28 +355,44 @@ void ObjectPickBox(AActor *mo, DVector3 &lo, DVector3 &hi);
 struct Object;
 
 
-// Act on a pick: faces go to the face dispatch WITH the hit position (which is
-// what finally lets the wall-band gate run), flats to UseFlatAt, leaves to
-// SwingDoor. Returns true if something acted, so the caller can treat the
-// press as consumed.
-bool Activate(const Pick &p, AActor *who, TrigEvent want);
-
-// Act on a Realms object: find the record whose key matches the object's own
-// id, then do what the original does with it -- run its chain, or, for a light
-// switch, throw the switch, play its sound and flip the object's state bit.
+// THE CALLEES OF THE ORIGINAL'S CLICK on a pick (roth_click.h, ActivateTargetedObject's checklist
+// A1-A8; roth_click.cpp binds them). Each is the port of one ROTH.C function as the click reaches it.
 //
-// This is the channel that did not exist. A light switch authored as an OBJECT
-// could not work at all, while one authored as a wall face could, and nothing
-// about that asymmetry was visible from outside the engine.
-bool ActivateObject(AActor *mo, TrigEvent want);
+// The pick record's type +1 (1 ceiling, 2 floor, 3 face, 4 object, 6 door, 7/8 platform), 0 for no
+// pick; for a type-4 pick its def +9 byte. A shut door leaf is its room face (type 3), an open one 6.
+uint8_t PickRecordType(const Pick &p);
+uint8_t PickObjectDefFlags(const Pick &p);
+// find_unflagged_object_by_key (renderer.c:11074-11094): the left-click directory (category slot 0)
+// holds a record not spent whose key is the object's id.
+bool PickFindUnflaggedObjectByKey(const Pick &p);
+// run_leftclick_object_trigger (raw_commands.c:2920-2970): the first record of the left-click directory
+// not spent whose key is the object's id; destroy-on-use; base 2 the light switch, base 8 the chain.
+// 0 when no record matched, -1 when one did.
+int32_t PickRunLeftclickObjectTrigger(const Pick &p);
+// fire_object_use_trigger (raw_commands.c:2787-2800): dispatch_entry_command_trigger (types 3, 2, 8;
+// :3010-3093) and, on a match, fire_command_contact_trigger. -1 on a match, else 0.
+int32_t PickFireObjectUseTrigger(const Pick &p);
+// give_item_by_dbase_id(word[def+4], def) (inventory.c, input.c:1077): the slot given, 0 for none.
+int32_t PickGiveItemByDbaseId(const Pick &p);
+// destroy_dynamic_entity(def, the pickup-fly scratch) (input.c:1085): the object leaves the world.
+void PickDestroyDynamicEntity(const Pick &p);
+// toggle_door_open_state(word[rec+0x1c]) (doors.c:905-911, input.c:1087-1098).
+void PickToggleDoorOpenState(const Pick &p);
+// g_item_pickup_flags & 1 (input.c:1055): an item is still flying to the pack.
+bool PickupLockLive();
 
-// Is this object actor's use the original's pickup (no command chain, and the type-4 branch would take it,
-// read only)? The VR pickup (roth_vrpick.cpp) reads it to know an item will fly to the hand.
-bool ObjectIsPickupItem(AActor *mo);
+// THE ORIGINAL'S CLICK IN THE FLAT GAME (roth_click.cpp): the level's state, the mouse's edges (every
+// tic, every mode; modal clicks go to the interface), and run_gameplay_frame's click (gameplay, after
+// the player's tick). While a level is up the click owns the use key, so P_UseLines leaves it alone.
+void ClickBeginLevel();
+void ClickEndLevel();
+void ClickInput(player_t *player);
+void ClickFrame(player_t *player);
+bool ClickOwnsUse();
 
 //==========================================================================
 //
-// THE ORIGINAL'S CURSOR, ON A PICK (roth_vrpick.cpp is its VR caller)
+// THE ORIGINAL'S CURSOR, ON A PICK (roth_click.cpp is its caller)
 //
 // classify_cursor_target_object (E/input.c:1111-1245) decides, every frame
 // with no button down, what the thing under the cursor offers: the cursor
@@ -451,7 +441,7 @@ struct CursorClass
 inline double PickDepthOfZ(double z) { return 2.0 * z + 64.0; }
 
 // classify_cursor_target_object on a pick (its decision is roth_cursor.h, engine-free and
-// tested against the original's own text by tools/vrpick_test). `depth` is 2z + 64 (above).
+// tested against the original's own text by tools/click_test). `depth` is 2z + 64 (above).
 CursorClass ClassifyPick(const Pick &p, AActor *who, double depth);
 
 
