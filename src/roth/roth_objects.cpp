@@ -1408,8 +1408,11 @@ static std::map<const AActor *, double> gActorYawOffset;
 // actor the engine allocated at that address WAS the dead object to ObjectForActor. Seen on the owner's PC, 2026-12-04
 // (log-play_house.txt): the Mask 401/0 taken ("destroyed on use"), and 250 tics later the item model drawn in the
 // hand answered as object 401/0 -- a touch of the palm "used" it and the original gave the Mask a second time.
+void ActorsEngineActorGone(const AActor *mo);   // roth_actors_engine.cpp: its own table of actor addresses
+
 void ObjectActorGone(const AActor *mo)
 {
+	ActorsEngineActorGone(mo);
 	if (mo == nullptr || gActorObjects.empty()) { if (mo != nullptr) gActorYawOffset.erase(mo); return; }
 	auto it = gActorObjects.find(mo);
 	if (it != gActorObjects.end())

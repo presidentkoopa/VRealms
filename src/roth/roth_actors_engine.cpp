@@ -124,6 +124,16 @@ class EngineHost : public ActorHost
 public:
 	ActorWorld *world = nullptr;
 	std::map<ObjectUid, AActor *> engineActors;
+	// Objects whose engine actor was destroyed by something other than ObjectDestroyed below (a use that destroys the
+	// actor directly, roth_runtime.cpp "destroyed on use"). Their row is null, not dangling (ActorGone), and the
+	// presentation pass does not give them a new actor by itself; a later command on the object (ObjectChanged: a 0x16
+	// show) takes them off this list, and the pass then dresses them again.
+	std::set<ObjectUid> lostActors;
+	void ActorGone(const AActor *mo)
+	{
+		for (auto &e : engineActors)
+			if (e.second == mo) { e.second = nullptr; lostActors.insert(e.first); }
+	}
 	std::map<std::string, int> counts;
 
 	int32_t Health() override { return PlayerHealth(); }
@@ -208,7 +218,12 @@ public:
 	void ObjectChanged(ObjectUid uid) override
 	{
 		auto it = engineActors.find(uid);
-		if (it == engineActors.end() || it->second == nullptr) { counts["object with no engine actor changed"]++; return; }
+		if (it == engineActors.end() || it->second == nullptr)
+		{
+			lostActors.erase(uid);   // the logic asks for it again: the presentation pass may give it an actor
+			counts["object with no engine actor changed"]++;
+			return;
+		}
 		int s = -1, i = -1;
 		const Object *o = world->Find(uid, &s, &i);
 		if (o == nullptr) return;
@@ -232,7 +247,8 @@ public:
 		auto it = engineActors.find(uid);
 		if (it == engineActors.end()) return;
 		if (it->second != nullptr) it->second->Destroy();
-		engineActors.erase(it);
+		engineActors.erase(engineActors.find(uid));   // found again: the destroy above came back through ActorGone
+		lostActors.erase(uid);
 	}
 	bool listsChanged = false;
 	void ListsChanged() override { listsChanged = true; }
@@ -399,6 +415,7 @@ void DrawAndPresent(int ticks)
 				// hidden at load, a record made at run time. It gets an actor
 				// the first time it is not hidden.
 				if (o.flags & 0x80) continue;
+				if (g_actors.host.lostActors.count(uid)) continue;   // its actor was destroyed (a use): not dressed again by itself
 				uint16_t probe[8]; int pv = 0;
 				if (!PicturesOf(uid, o, probe, pv)) continue;       // a mesh, or no art: nothing to show
 				double dx = 0., dy = 0.;
@@ -1199,6 +1216,16 @@ void ActorsBeginLevel(Map &map, FLevelLocals *level, Log *log)
 		creatures, props, g_actors.tables.CreatureCount());
 }
 
+// AActor::OnDestroy, through roth_objects.cpp ObjectActorGone: no row of the engine actor table may keep the address
+// of a destroyed actor. Seen on the owner's PC (2026-12-04, crash_20261204-202219, play_house.cfg at card 3): STUDY1
+// #16 (0x16, show objects id 36) -> CmdSpawnObject -> ObjectChanged -> SetOrigin on a destroyed actor -> access violation
+// in P_DelSeclist.
+void ActorsEngineActorGone(const AActor *mo)
+{
+	if (mo == nullptr || g_actors.host.engineActors.empty()) return;
+	g_actors.host.ActorGone(mo);
+}
+
 void ActorsEndLevel()
 {
 	g_actors.world.SetCollision(nullptr);
@@ -1206,6 +1233,7 @@ void ActorsEndLevel()
 	delete g_actors.collision;
 	g_actors.collision = nullptr;
 	g_actors.host.engineActors.clear();
+	g_actors.host.lostActors.clear();
 	g_actors.spriteForViews.clear();
 	g_actors.dressed.clear();
 	g_actors.wearing.clear();
