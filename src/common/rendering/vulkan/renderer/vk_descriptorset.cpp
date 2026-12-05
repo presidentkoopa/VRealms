@@ -185,6 +185,9 @@ void VkDescriptorSetManager::RefreshFixedSetAfterWait()
 	if (UpdatingFixedSet || !FixedSet || !FixedDescriptorPool || !FixedSetLayout)
 		return;
 	UpdateFixedSet();
+	// DIAGNOSTIC: the first 40 mid-frame waits, so a log shows whether one came between a level's first frame and a fault.
+	static int said = 0;
+	if (said < 40) { said++; Printf("VkDescriptorSetManager: fixed set written again after a mid-frame wait (%d)\n", said); }
 }
 
 void VkDescriptorSetManager::UpdateFixedSet()

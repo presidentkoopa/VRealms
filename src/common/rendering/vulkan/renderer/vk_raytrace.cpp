@@ -59,6 +59,9 @@ void VkRaytrace::SetLevelMesh(hwrenderer::LevelMesh* mesh)
 		{
 			CreateVulkanObjects();
 		}
+		// DIAGNOSTIC (REMAROTH 2026-12-04, the device loss after level changes): one line per rebuild.
+		Printf("VkRaytrace: level mesh %p -> rebuilt, %u vertices, %u indices%s\n", (void*)mesh, (unsigned)mesh->MeshVertices.Size(),
+			(unsigned)mesh->MeshElements.Size(), mesh == &NullMesh ? " (the null mesh)" : "");
 	}
 }
 
