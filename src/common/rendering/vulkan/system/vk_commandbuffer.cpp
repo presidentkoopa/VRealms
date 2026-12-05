@@ -27,6 +27,7 @@
 #include "vulkan/textures/vk_framebuffer.h"
 #include "vulkan/renderer/vk_renderstate.h"
 #include "vulkan/renderer/vk_postprocess.h"
+#include "vulkan/renderer/vk_descriptorset.h"	// REMAROTH: RefreshFixedSetAfterWait
 #include "hw_clock.h"
 #include "hw_perflog.h"	// RS FORK -- r_perflog: UpdateGpuStats feeds it
 #include "v_video.h"
@@ -493,6 +494,16 @@ void VkCommandBufferManager::WaitForCommands(bool finish, bool uploadOnly, bool 
 	}
 
 	DeleteFrameObjects(uploadOnly);
+
+	// REMAROTH 2026-12-04 -- THE DEVICE LOSS AFTER A LEVEL CHANGE ("invalid READ", effect lights taking ray-traced
+	// shadow rows). A wait in the middle of a frame has just destroyed everything on the draw delete list. On the first
+	// frame of a new level that list holds the old level's acceleration structure (VkRaytrace::Reset, from SetLevelMesh),
+	// while the fixed descriptor set written at BeginFrame still names it; the frame's remaining draws then traced rays
+	// into freed memory. Seen on the owner's PC: MAUSO1EA <-> MAS4 by script lost the device at the 9th map start, every
+	// run, at the same address; r_effectlights_walls 0 (no ray queries) ran 25 with none. The set is written again from
+	// what exists now, so every bind after this point (VkRenderState fetches it at each bind) names live objects.
+	if (!finish && !uploadOnly && fb->GetDescriptorSetManager() != nullptr)
+		fb->GetDescriptorSetManager()->RefreshFixedSetAfterWait();
 	mNextSubmit = 0;
 
 	if (finish)

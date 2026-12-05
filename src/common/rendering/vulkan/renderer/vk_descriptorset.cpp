@@ -178,8 +178,20 @@ void VkDescriptorSetManager::UpdateHWBufferSet()
 		.Execute(fb->device.get());
 }
 
+static bool UpdatingFixedSet = false;
+
+void VkDescriptorSetManager::RefreshFixedSetAfterWait()
+{
+	if (UpdatingFixedSet || !FixedSet || !FixedDescriptorPool || !FixedSetLayout)
+		return;
+	UpdateFixedSet();
+}
+
 void VkDescriptorSetManager::UpdateFixedSet()
 {
+	// The pool's own wait below re-enters WaitForCommands; that wait must not start a second write of this set.
+	struct Guard { bool was; Guard() : was(UpdatingFixedSet) { UpdatingFixedSet = true; } ~Guard() { UpdatingFixedSet = was; } } guard;
+
 	fb->GetCommands()->DrawDeleteList->Add(std::move(FixedSet));
 
 	FixedSet = FixedDescriptorPool->tryAllocate(FixedSetLayout.get());

@@ -43,6 +43,12 @@ public:
 	void BeginFrame();
 	void UpdateFixedSet();
 	void UpdateHWBufferSet();
+	// REMAROTH 2026-12-04. After a wait in the MIDDLE of a frame has destroyed the frame's delete list
+	// (VkCommandBufferManager::WaitForCommands, finish false): the fixed set written at BeginFrame may name objects that
+	// were on that list -- the ray-tracing structure of the level just left (VkRaytrace::Reset), a released level field --
+	// and the rest of the frame would draw with it. Write the set again from what exists now. No-op while a write of the
+	// set is itself what waited, or before the first set exists.
+	void RefreshFixedSetAfterWait();
 	void ResetHWTextureSets();
 
 	VulkanDescriptorSetLayout* GetHWBufferSetLayout() { return HWBufferSetLayout.get(); }
