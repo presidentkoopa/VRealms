@@ -236,7 +236,8 @@ void ClickFrame(player_t *player)
 		int ox = 0, oy = 0, oz = 0, oa = 0, osec = 0;
 		PlayerMoveOriginalNow(ox, oy, oz, oa, osec);
 		const int pitchWord = (int)lround(-player->mo->Angles.Pitch.Tan() * 128.0);
-		Printf("CLICKAT %d %d %d %d %d %d\n", ox, oy, oz, s.playerAngle, osec, pitchWord);
+		// ... and the tic it is taken on (tools/clickproof make_script.py replays the original's click there).
+		Printf("CLICKAT %d %d %d %d %d %d tic %d\n", ox, oy, oz, s.playerAngle, osec, pitchWord, player->mo->Level->maptime);
 	}
 	testEdge = false;
 	FrameOnEngine c(player);
