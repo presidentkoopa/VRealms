@@ -27,6 +27,8 @@
 #include "hw_levelmesh.h"
 #include "printf.h"
 
+int RS_RaytraceDiagFrames = 0;	// DIAGNOSTIC: frames left in which the Vulkan order of events is printed (set by a rebuild)
+
 VkRaytrace::VkRaytrace(VulkanRenderDevice* fb) : fb(fb)
 {
 	NullMesh.MeshVertices.Push({ -1.0f, -1.0f, -1.0f });
@@ -60,6 +62,7 @@ void VkRaytrace::SetLevelMesh(hwrenderer::LevelMesh* mesh)
 		{
 			CreateVulkanObjects();
 		}
+		RS_RaytraceDiagFrames = 3;
 		// DIAGNOSTIC (REMAROTH 2026-12-04, the device loss after level changes): one line per rebuild.
 		Printf("VkRaytrace: level mesh %p -> rebuilt, %u vertices, %u indices%s\n", (void*)mesh, (unsigned)mesh->MeshVertices.Size(),
 			(unsigned)mesh->MeshElements.Size(), mesh == &NullMesh ? " (the null mesh)" : "");

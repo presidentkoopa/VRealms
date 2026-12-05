@@ -190,8 +190,12 @@ void VkDescriptorSetManager::RefreshFixedSetAfterWait()
 	if (said < 40) { said++; Printf("VkDescriptorSetManager: fixed set written again after a mid-frame wait (%d)\n", said); }
 }
 
+extern int RS_RaytraceDiagFrames;
+
 void VkDescriptorSetManager::UpdateFixedSet()
 {
+	if (RS_RaytraceDiagFrames > 0)
+		Printf("  diag: UpdateFixedSet (accel struct %p)\n", fb->RaytracingEnabled() && fb->GetRaytrace() ? (void*)fb->GetRaytrace()->GetAccelStruct() : nullptr);
 	// The pool's own wait below re-enters WaitForCommands; that wait must not start a second write of this set.
 	struct Guard { bool was; Guard() : was(UpdatingFixedSet) { UpdatingFixedSet = true; } ~Guard() { UpdatingFixedSet = was; } } guard;
 

@@ -419,8 +419,15 @@ void VkCommandBufferManager::FlushCommands(bool finish, bool lastsubmit, bool up
 	}
 }
 
+extern int RS_RaytraceDiagFrames;
+
 void VkCommandBufferManager::WaitForCommands(bool finish, bool uploadOnly, bool acquireImageForPresent)
 {
+	if (RS_RaytraceDiagFrames > 0 && !mIsUploadOnly)
+	{
+		Printf("  diag: WaitForCommands(finish %d, uploadOnly %d), submits so far %d\n", (int)finish, (int)uploadOnly, mNextSubmit);
+		if (finish) RS_RaytraceDiagFrames--;
+	}
 	if (finish)
 	{
 		Finish.Reset();

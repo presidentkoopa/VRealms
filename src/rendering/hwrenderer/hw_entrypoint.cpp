@@ -293,8 +293,11 @@ static bool PinnedLightLive(FLevelLocals* Level)
 //
 //-----------------------------------------------------------------------------
 
+extern int RS_RaytraceDiagFrames;
+
 sector_t* RenderViewpoint(FRenderViewpoint& mainvp, AActor* camera, IntRect* bounds, float fov, float ratio, float fovratio, bool mainview, bool toscreen)
 {
+	if (RS_RaytraceDiagFrames > 0) Printf("  diag: RenderViewpoint(mainview %d, toscreen %d), level mesh %p\n", (int)mainview, (int)toscreen, camera && camera->Level ? (void*)camera->Level->levelMesh : nullptr);
 	auto& RenderState = *screen->RenderState();
 
 	R_SetupFrame(mainvp, r_viewwindow, camera);
