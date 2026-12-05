@@ -30,9 +30,17 @@ read old code there only as a reference, and say so when you do.
 - Never comment on the owner's hours, schedule, job or life. Never tell him to rest.
 - No shortcuts, workarounds, or switches that hide unfinished work.
 - The original's game logic runs underneath and stays 1:1 with ROTH.C: chains, pickups, keys, reach, what a use or
-  examine does. VR changes how a thing is done, never what it does. The flat game stays 1:1.
+  examine does. The flat game stays 1:1.
+- **VR may deviate from the original's design to be a better VR game (owner, 2026-12-05): "we are free to deviate from
+  the original game design in order to make it more vr friendly".** A deviation is written into `VR_DESIGN.md` as a
+  named deviation (what changes, why VR needs it), has its own switch, and is diffed against the oracle with the
+  switch off. It is never made silently, and the flat game never gets it.
 - The game is read from the native install. Never design anything the original already has; its screens, panels,
   fonts and pictures come from the install, placed by the original's drawing code.
+- **The engine is ours (owner, 2026-12-05): "this is our engine, i encourage and authorize all new engine work".**
+  Renderer, physics, model loaders, the playsim clock, polyobjects, audio: change whatever the design needs, at the
+  cause, with its test. Never route around an engine limit with a ROTH-side workaround. The 1:1 game logic and the
+  flat game's look (with every VR layer off) are still checked against the original.
 - The enemies are not to be altered for now. ROTH's weapons are ROTH's: no weapon sets from other mods.
 - The owner's `doomxr.ini` is shared with his hands build: never set or write archived settings from the engine or tests.
 - Never use screen control (computer use) on the owner's PC. Test through the REMAROTH bridge's hidden desktop.
